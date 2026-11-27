@@ -3,8 +3,8 @@ name: Build MangaShelf APK
 on:
 workflow_dispatch:
 push:
-paths:
-- '.github/workflows/build-apk.yml'
+branches:
+- main
 
 jobs:
 build:
