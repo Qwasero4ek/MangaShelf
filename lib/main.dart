@@ -19,7 +19,11 @@ CREATE TABLE IF NOT EXISTS titles(id TEXT PRIMARY KEY, meta TEXT NOT NULL, chapt
 String key(List<List<String>> groups)=>sha256.convert(utf8.encode(jsonEncode(groups))).toString();
 String natural(String s)=>s.toLowerCase().replaceAllMapped(RegExp(r'\d+'),(m)=>m[0]!.padLeft(20,'0'));
 void tx(Database d, void Function() action){d.execute('BEGIN');try{action();d.execute('COMMIT');}catch(_){d.execute('ROLLBACK');rethrow;}}
-void importZip(String db,String file,bool split){
+Future<void> runZipImport(String dbPath, String source, bool mode) async {
+await Isolate.run(() => importZip(dbPath, source, mode));
+}
+
+void importZip(String db, String file, bool split) {
   final stream=InputFileStream(file);
   final d=openDb(db);
   try{
@@ -113,7 +117,11 @@ class _Shelf extends State<Shelf>{
     FilledButton.icon(icon:const Icon(Icons.add),label:const Text('ZIP / CBZ'),onPressed:busy?null:()=>job(()async{
      final files=await FilePicker.platform.pickFiles(allowMultiple:true,type:FileType.custom,allowedExtensions:['zip','cbz']);
      final mode=split;
-     for(final f in files?.files??<PlatformFile>[]){final source=f.path;if(source==null)throw StateError('Файл недоступен');await Isolate.run(()=>importZip(path,source,mode));}
+    for (final f in files?.files ?? <PlatformFile>[]) {
+final source = f.path;
+if (source == null) throw StateError('Файл недоступен');
+await runZipImport(path, source, mode);
+}
     })),
     FilterChip(label:const Text('Папки = тайтлы'),selected:split,onSelected:busy?null:(v)=>setState(()=>split=v)),
     FilterChip(label:const Text('Сортировать по тегам'),selected:tags,onSelected:(v)=>setState(()=>tags=v)),
