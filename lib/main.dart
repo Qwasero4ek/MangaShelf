@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' hide Row;
+import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 Database openDb(String path) {
   final d=sqlite3.open(path);
@@ -149,31 +150,282 @@ await runZipImport(path, source, mode);
   ]));
  }
 }
-class Reader extends StatefulWidget{
- final Database d;final String id,title;final List chapters;final int start;
- const Reader(this.d,this.id,this.title,this.chapters,this.start,{super.key});
- @override State<Reader> createState()=>_Reader();
+class Reader extends StatefulWidget {
+final Database d;
+final String id, title;
+final List chapters;
+final int start;
+
+const Reader(
+this.d, this.id, this.title, this.chapters, this.start, {super.key}
+);
+
+@override
+State<Reader> createState() => _Reader();
 }
-class _Reader extends State<Reader>{
- late final hashes=[for(final c in widget.chapters)...(c['pages'] as List).cast<String>()];
- late final offsets=[for(int k=0;k<widget.chapters.length;k++) widget.chapters.take(k).fold<int>(0,(a,c)=>a+(c['pages'] as List).length)];
- late int pos=widget.start.clamp(0,hashes.length-1).toInt();
- int mode=0;bool rtl=true, contrast=false, fit=false;
- PageController? pc;
- void save(int n){pos=n;widget.d.execute('UPDATE titles SET pos=? WHERE id=?',[pos,widget.id]);}
- void move(int n){n=n.clamp(0,hashes.length-1).toInt();if(mode==2){pc?.jumpToPage(n);}setState(()=>save(n));}
- Widget page(int n,{bool cover=false}){
-  final img=Image.memory(pixels(widget.d,hashes[n]),fit:fit?BoxFit.contain:BoxFit.fitWidth,filterQuality:FilterQuality.high,errorBuilder:(_,__,___)=>const Center(child:Text('Страница не открылась')));
-  return contrast?ColorFiltered(colorFilter:const ColorFilter.matrix([1.18,0,0,0,-18,0,1.18,0,0,-18,0,0,1.18,0,-18,0,0,0,1,0]),child:img):img;
- }
- @override void dispose(){pc?.dispose();super.dispose();}
- @override Widget build(BuildContext context){
-  if(mode==2)pc??=PageController(initialPage:pos);
-  final step=mode==1?2:1;
-  return Scaffold(appBar:AppBar(title:Text(widget.title),actions:[IconButton(tooltip:'Направление чтения',onPressed:()=>setState(()=>rtl=!rtl),icon:Icon(rtl?Icons.arrow_back:Icons.arrow_forward)),IconButton(tooltip:'Контрастный текст',onPressed:()=>setState(()=>contrast=!contrast),icon:Icon(contrast?Icons.contrast:Icons.tonality)),IconButton(tooltip:'Целиком / по ширине',onPressed:()=>setState(()=>fit=!fit),icon:const Icon(Icons.fit_screen))]),body:Column(children:[Wrap(spacing:8,children:[DropdownButton<int>(value:mode,items:const [DropdownMenuItem(value:0,child:Text('Страница')),DropdownMenuItem(value:1,child:Text('Разворот')),DropdownMenuItem(value:2,child:Text('Вертикально'))],onChanged:(v){if(v==null||v==mode)return;final old=pc;setState((){pc=null;mode=v;});if(old!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>old.dispose());}),PopupMenuButton<int>(tooltip:'Главы',onSelected:move,itemBuilder:(_)=>[for(var i=0;i<offsets.length;i++)PopupMenuItem(value:offsets[i],child:Text(widget.chapters[i]['name']))],child:const Padding(padding:EdgeInsets.all(14),child:Text('Главы')))]),
-   Expanded(child:mode==2?PageView.builder(controller:pc,scrollDirection:Axis.vertical,itemCount:hashes.length,onPageChanged:(v)=>setState(()=>save(v)),itemBuilder:(_,i)=>InteractiveViewer(maxScale:5,child:Center(child:page(i)))):LayoutBuilder(builder:(_,box)=>GestureDetector(behavior:HitTestBehavior.opaque,onTapUp:(e){final right=e.localPosition.dx>box.maxWidth/2;move(pos+((right!=rtl)?step:-step));},child:InteractiveViewer(maxScale:5,key:ValueKey('$pos/$mode'),child:fit?Center(child:sheet()):SingleChildScrollView(child:sheet()))))),
-   Row(mainAxisAlignment:MainAxisAlignment.center,children:[IconButton(onPressed:pos>0?()=>move(pos-step):null,icon:const Icon(Icons.chevron_left)),Text('${pos+1} / ${hashes.length}'),IconButton(onPressed:pos+step<hashes.length?()=>move(pos+step):null,icon:const Icon(Icons.chevron_right))])
-  ]));
- }
- Widget sheet()=>mode==1?Row(textDirection:rtl?TextDirection.rtl:TextDirection.ltr,children:[Expanded(child:page(pos)),if(pos+1<hashes.length)Expanded(child:page(pos+1))]):SizedBox(width:double.infinity,child:page(pos));
+
+class _Reader extends State<Reader> {
+late final chapters = [
+for (final c in widget.chapters) (c['pages'] as List).cast<String>(),
+];
+late final hashes = [
+for (final chapter in chapters) ...chapter,
+];
+late final offsets = chapterOffsets();
+late int pos = hashes.isEmpty
+? 0
+: widget.start.clamp(0, hashes.length - 1).toInt();
+
+final listController = ItemScrollController();
+final positions = ItemPositionsListener.create();
+final images = <int, MemoryImage>{};
+
+int mode = 0;
+bool rtl = true, contrast = false, fit = false;
+
+List<int> chapterOffsets() {
+final result = <int>[];
+var total = 0;
+for (final chapter in chapters) {
+result.add(total);
+total += chapter.length;
+}
+return result;
+}
+
+@override
+void initState() {
+super.initState();
+positions.itemPositions.addListener(onScroll);
+warmNeighbors();
+}
+
+@override
+void dispose() {
+positions.itemPositions.removeListener(onScroll);
+super.dispose();
+}
+
+MemoryImage imageFor(int n) {
+final image = images.remove(n) ??
+MemoryImage(pixels(widget.d, hashes[n]));
+images[n] = image;
+if (images.length > 8) images.remove(images.keys.first);
+return image;
+}
+
+void warmNeighbors() {
+WidgetsBinding.instance.addPostFrameCallback((_) {
+if (!mounted || mode == 2 || hashes.isEmpty) return;
+final neighbors = mode == 1
+? [pos - 2, pos - 1, pos + 2, pos + 3]
+: [pos - 1, pos + 1];
+for (final n in neighbors) {
+if (n < 0 || n >= hashes.length) continue;
+try {
+precacheImage(imageFor(n), context, onError: (_, __) {});
+} catch (_) {
+// Ошибка чтения отобразится при открытии страницы.
+}
+}
+});
+}
+
+void save(int n) {
+if (!mounted || n == pos) return;
+setState(() => pos = n);
+widget.d.execute(
+'UPDATE titles SET pos=? WHERE id=?',
+[n, widget.id],
+);
+}
+
+void onScroll() {
+if (!mounted || mode != 2) return;
+int? first;
+for (final item in positions.itemPositions.value) {
+if (item.itemTrailingEdge <= 0 || item.itemLeadingEdge >= 1) {
+continue;
+}
+if (first == null || item.index < first) first = item.index;
+}
+if (first != null) save(first);
+}
+
+void move(int n) {
+if (hashes.isEmpty) return;
+final target = n.clamp(0, hashes.length - 1).toInt();
+if (mode == 2) {
+if (listController.isAttached) {
+listController.jumpTo(index: target);
+}
+return;
+}
+save(target);
+warmNeighbors();
+}
+
+Widget page(int n, {required bool fullWidth}) {
+const error = Center(child: Text('Страница не открылась'));
+final MemoryImage provider;
+try {
+provider = imageFor(n);
+} catch (_) {
+return error;
+}
+
+final img = Image(
+image: provider,
+width: fullWidth ? double.infinity : null,
+fit: fullWidth ? BoxFit.fitWidth : BoxFit.contain,
+gaplessPlayback: mode != 2,
+filterQuality: FilterQuality.medium,
+errorBuilder: (_, __, ___) => error,
+);
+
+if (!contrast) return img;
+return ColorFiltered(
+colorFilter: const ColorFilter.matrix([
+1.18, 0, 0, 0, -18,
+0, 1.18, 0, 0, -18,
+0, 0, 1.18, 0, -18,
+0, 0, 0, 1, 0,
+]),
+child: img,
+);
+}
+
+Widget sheet() {
+if (mode == 0) {
+return fit
+? Center(child: page(pos, fullWidth: false))
+: page(pos, fullWidth: true);
+}
+return Row(
+textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+children: [
+Expanded(child: page(pos, fullWidth: !fit)),
+Expanded(
+child: pos + 1 < hashes.length
+? page(pos + 1, fullWidth: !fit)
+: const SizedBox.shrink(),
+),
+],
+);
+}
+
+@override
+Widget build(BuildContext context) {
+if (hashes.isEmpty) {
+return Scaffold(
+appBar: AppBar(title: Text(widget.title)),
+body: const Center(child: Text('Нет страниц')),
+);
+}
+final step = mode == 1 ? 2 : 1;
+
+return Scaffold(
+appBar: AppBar(
+title: Text(widget.title),
+actions: [
+IconButton(
+tooltip: 'Направление чтения',
+onPressed: () => setState(() => rtl = !rtl),
+icon: Icon(rtl ? Icons.arrow_back : Icons.arrow_forward),
+),
+IconButton(
+tooltip: 'Контрастный текст',
+onPressed: () => setState(() => contrast = !contrast),
+icon: Icon(contrast ? Icons.contrast : Icons.tonality),
+),
+IconButton(
+tooltip: 'Целиком / по ширине',
+onPressed: mode == 2 ? null : () => setState(() => fit = !fit),
+icon: const Icon(Icons.fit_screen),
+),
+],
+),
+body: Column(
+children: [
+Wrap(
+spacing: 8,
+children: [
+DropdownButton<int>(
+value: mode,
+items: const [
+DropdownMenuItem(value: 0, child: Text('Страница')),
+DropdownMenuItem(value: 1, child: Text('Разворот')),
+DropdownMenuItem(value: 2, child: Text('Вертикально')),
+],
+onChanged: (v) {
+if (v == null || v == mode) return;
+setState(() => mode = v);
+warmNeighbors();
+},
+),
+PopupMenuButton<int>(
+tooltip: 'Главы',
+onSelected: move,
+itemBuilder: (_) => [
+for (var i = 0; i < chapters.length; i++)
+if (chapters[i].isNotEmpty)
+PopupMenuItem<int>(
+value: offsets[i],
+child: Text(
+(widget.chapters[i]['name'] ??
+widget.chapters[i]['title'] ??
+'Глава ${i + 1}')
+.toString(),
+),
+),
+],
+),
+],
+),
+Expanded(
+child: mode == 2
+? ScrollablePositionedList.builder(
+padding: EdgeInsets.zero,
+itemCount: hashes.length,
+initialScrollIndex: pos,
+itemScrollController: listController,
+itemPositionsListener: positions,
+itemBuilder: (_, i) => page(i, fullWidth: true),
+)
+: LayoutBuilder(
+builder: (_, box) => GestureDetector(
+behavior: HitTestBehavior.opaque,
+onTapUp: (e) {
+final right = e.localPosition.dx > box.maxWidth / 2;
+move(pos + ((right != rtl) ? step : -step));
+},
+child: InteractiveViewer(
+maxScale: 5,
+child: fit
+? sheet()
+: SingleChildScrollView(child: sheet()),
+),
+),
+),
+),
+Row(
+mainAxisAlignment: MainAxisAlignment.center,
+children: [
+IconButton(
+onPressed: pos > 0 ? () => move(pos - step) : null,
+icon: const Icon(Icons.chevron_left),
+),
+Text('${pos + 1} / ${hashes.length}'),
+IconButton(
+onPressed: pos + step < hashes.length
+? () => move(pos + step)
+: null,
+icon: const Icon(Icons.chevron_right),
+),
+],
+),
+],
+),
+);
+}
 }
