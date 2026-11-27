@@ -315,20 +315,50 @@ if (first == null || item.index < first) first = item.index;
 if (first != null) save(first);
 }
 
-void move(int n) {
-if (hashes.isEmpty) return;
+
+int _moveRequest = 0;
+
+Future<void> move(int n) async {
+final request = ++_moveRequest;
+if (!mounted || hashes.isEmpty) return;
+
 final target = n.clamp(0, hashes.length - 1).toInt();
-if (mode == 2) {
+final startMode = mode;
+final startPos = pos;
+
+if (startMode == 2) {
 if (listController.isAttached) {
 listController.jumpTo(index: target);
 }
 return;
 }
+
+if (target == startPos) return;
+
+try {
+await precacheImage(
+imageFor(target),
+context,
+onError: (error, stackTrace) {
+// Если картинка не загрузится, page() покажет ошибку.
+},
+);
+} catch (_) {
+// Ошибку чтения обработает page().
+}
+
+if (!mounted ||
+request != _moveRequest ||
+mode != startMode ||
+pos != startPos) {
+return;
+}
+
 save(target);
 warmNeighbors();
 }
-
-Widget page(int n, {required bool fullWidth}) {
+  
+  Widget page(int n, {required bool fullWidth}) {
 const error = Center(child: Text('Страница не открылась'));
 final MemoryImage provider;
 try {
