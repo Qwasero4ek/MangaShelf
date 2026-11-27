@@ -504,12 +504,12 @@ Row(
 mainAxisAlignment: MainAxisAlignment.center,
 children: [
 IconButton(
-onPressed: pos > 0 ? () => move(pos - step) : null,
+onPressed: mode != 2 && pos > 0 ? () => move(pos - step) : null,
 icon: const Icon(Icons.chevron_left),
 ),
 Text('${pos + 1} / ${hashes.length}'),
 IconButton(
-onPressed: pos + step < hashes.length
+onPressed: mode != 2 && pos + step < hashes.length
 ? () => move(pos + step)
 : null,
 icon: const Icon(Icons.chevron_right),
