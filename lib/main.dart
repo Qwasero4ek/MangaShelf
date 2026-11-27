@@ -8,7 +8,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:sqlite3/sqlite3.dart';
+import 'package:sqlite3/sqlite3.dart' hide Row;
 
 Database openDb(String path) {
   final d=sqlite3.open(path);
@@ -163,7 +163,7 @@ class _Reader extends State<Reader>{
   if(mode==2)pc??=PageController(initialPage:pos);
   final step=mode==1?2:1;
   return Scaffold(appBar:AppBar(title:Text(widget.title),actions:[IconButton(tooltip:'Направление чтения',onPressed:()=>setState(()=>rtl=!rtl),icon:Icon(rtl?Icons.arrow_back:Icons.arrow_forward)),IconButton(tooltip:'Контрастный текст',onPressed:()=>setState(()=>contrast=!contrast),icon:Icon(contrast?Icons.contrast:Icons.tonality)),IconButton(tooltip:'Целиком / по ширине',onPressed:()=>setState(()=>fit=!fit),icon:const Icon(Icons.fit_screen))]),body:Column(children:[Wrap(spacing:8,children:[DropdownButton<int>(value:mode,items:const [DropdownMenuItem(value:0,child:Text('Страница')),DropdownMenuItem(value:1,child:Text('Разворот')),DropdownMenuItem(value:2,child:Text('Вертикально'))],onChanged:(v){if(v==null||v==mode)return;final old=pc;setState((){pc=null;mode=v;});if(old!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>old.dispose());}),PopupMenuButton<int>(tooltip:'Главы',onSelected:move,itemBuilder:(_)=>[for(var i=0;i<offsets.length;i++)PopupMenuItem(value:offsets[i],child:Text(widget.chapters[i]['name']))],child:const Padding(padding:EdgeInsets.all(14),child:Text('Главы')))]),
-   Expanded(child:mode==2?PageView.builder(controller:pc,scrollDirection:Axis.vertical,itemCount:hashes.length,onPageChanged:(v)=>setState(()=>save(v)),itemBuilder:(_,i)=>InteractiveViewer(maxScale:5,child:Center(child:page(i)))):LayoutBuilder(builder:(_,box)=>GestureDetector(behavior:HitTestBehavior.opaque,onTapUp:(e){final right=e.localPosition.dx>box.maxWidth/2;move(pos+((right!=rtl)?step:-step));},child:InteractiveViewer(maxScale:5,key:ValueKey('$pos/$mode'),child:fit?Center(child:sheet()):SingleChildScrollView(child:sheet())))),
+   Expanded(child:mode==2?PageView.builder(controller:pc,scrollDirection:Axis.vertical,itemCount:hashes.length,onPageChanged:(v)=>setState(()=>save(v)),itemBuilder:(_,i)=>InteractiveViewer(maxScale:5,child:Center(child:page(i)))):LayoutBuilder(builder:(_,box)=>GestureDetector(behavior:HitTestBehavior.opaque,onTapUp:(e){final right=e.localPosition.dx>box.maxWidth/2;move(pos+((right!=rtl)?step:-step));},child:InteractiveViewer(maxScale:5,key:ValueKey('$pos/$mode'),child:fit?Center(child:sheet()):SingleChildScrollView(child:sheet()))))),
    Row(mainAxisAlignment:MainAxisAlignment.center,children:[IconButton(onPressed:pos>0?()=>move(pos-step):null,icon:const Icon(Icons.chevron_left)),Text('${pos+1} / ${hashes.length}'),IconButton(onPressed:pos+step<hashes.length?()=>move(pos+step):null,icon:const Icon(Icons.chevron_right))])
   ]));
  }
