@@ -103,13 +103,76 @@ class _Shelf extends State<Shelf>{
   try{await action();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
   finally{if(mounted)setState(()=>busy=false);}
  }
- Future<void> edit(String id,Map<String,dynamic> meta)async{
-  final c={for(final k in ['Название','Альтернативные названия','Автор','Год','Статус','Теги','Описание'])k:TextEditingController(text:meta[k]?.toString()??'')};
-  final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Карточка тайтла'),content:SizedBox(width:480,child:SingleChildScrollView(child:Column(children:[for(final k in c.keys)TextField(controller:c[k],decoration:InputDecoration(labelText:k),maxLines:k=='Описание'?4:1)]))),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Отмена')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Сохранить'))]));
-  if(ok==true&&mounted)setState(()=>d.execute('UPDATE titles SET meta=? WHERE id=?',[jsonEncode(c.map((k,v)=>MapEntry(k,v.text))),id]));
-  for(final v in c.values){v.dispose();}
- }
- @override Widget build(BuildContext context){
+Future<void> edit(String id, Map<String, dynamic> meta) async {
+final controllers = <String, TextEditingController>{
+for (final key in [
+'Название',
+'Альтернативные названия',
+'Автор',
+'Год',
+'Статус',
+'Теги',
+'Описание',
+])
+key: TextEditingController(text: meta[key]?.toString() ?? ''),
+};
+
+final route = DialogRoute<bool>(
+context: context,
+builder: (ctx) => AlertDialog(
+title: const Text('Карточка тайтла'),
+content: SizedBox(
+width: 480,
+child: SingleChildScrollView(
+child: Column(
+mainAxisSize: MainAxisSize.min,
+children: [
+for (final entry in controllers.entries)
+TextField(
+controller: entry.value,
+decoration: InputDecoration(labelText: entry.key),
+maxLines: entry.key == 'Описание' ? 4 : 1,
+),
+],
+),
+),
+),
+actions: [
+TextButton(
+onPressed: () => Navigator.of(ctx).pop(false),
+child: const Text('Отмена'),
+),
+FilledButton(
+onPressed: () => Navigator.of(ctx).pop(true),
+child: const Text('Сохранить'),
+),
+],
+),
+);
+
+try {
+final saved = await Navigator.of(context, rootNavigator: true).push(route);
+// Не освобождаем контроллеры, пока окно ещё закрывается.
+await route.completed;
+
+if (saved != true || !mounted) return;
+
+final updated = <String, dynamic>{
+...meta,
+for (final entry in controllers.entries) entry.key: entry.value.text,
+};
+
+d.execute(
+'UPDATE titles SET meta=? WHERE id=?',
+[jsonEncode(updated), id],
+);
+setState(() {});
+} finally {
+for (final controller in controllers.values) {
+controller.dispose();
+}
+}
+} @override Widget build(BuildContext context){
   final rows=d.select('SELECT * FROM titles').map((r)=>(r:r,m:jsonDecode(r['meta']) as Map<String,dynamic>)).where((e)=>e.m.values.join(' ').toLowerCase().contains(q)).toList();
   final sort=tags?'Теги':'Название'; rows.sort((a,b)=>(a.m[sort]??'').toString().toLowerCase().compareTo((b.m[sort]??'').toString().toLowerCase()));
   final path=widget.path;
