@@ -242,7 +242,8 @@ late int pos = hashes.isEmpty
 final listController = ItemScrollController();
 final positions = ItemPositionsListener.create();
 final images = <int, MemoryImage>{};
-
+late final verticalPos = ValueNotifier<int>(pos);
+  
 int mode = 0;
 bool rtl = true, contrast = false, fit = false;
 
@@ -266,7 +267,8 @@ warmNeighbors();
 @override
 void dispose() {
 positions.itemPositions.removeListener(onScroll);
-super.dispose();
+ verticalPos.dispose();
+  super.dispose();
 }
 
 MemoryImage imageFor(int n) {
@@ -312,9 +314,15 @@ continue;
 }
 if (first == null || item.index < first) first = item.index;
 }
-if (first != null) save(first);
-}
+if (first == null || first == pos) return;
 
+pos = first;
+verticalPos.value = first;
+widget.d.execute(
+'UPDATE titles SET pos=? WHERE id=?',
+[first, widget.id],
+);
+}
 
 int _moveRequest = 0;
 
@@ -451,6 +459,7 @@ DropdownMenuItem(value: 2, child: Text('Вертикально')),
 ],
 onChanged: (v) {
 if (v == null || v == mode) return;
+if (v == 2) verticalPos.value = pos;
 setState(() => mode = v);
 warmNeighbors();
 },
@@ -507,6 +516,12 @@ IconButton(
 onPressed: mode != 2 && pos > 0 ? () => move(pos - step) : null,
 icon: const Icon(Icons.chevron_left),
 ),
+if (mode == 2)
+ValueListenableBuilder<int>(
+valueListenable: verticalPos,
+builder: (_, index, __) => Text('${index + 1} / ${hashes.length}'),
+)
+else
 Text('${pos + 1} / ${hashes.length}'),
 IconButton(
 onPressed: mode != 2 && pos + step < hashes.length
