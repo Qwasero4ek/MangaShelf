@@ -355,7 +355,6 @@ return;
 }
 
 save(target);
-warmNeighbors();
 }
   
   Widget page(int n, {required bool fullWidth}) {
