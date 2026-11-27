@@ -1,0 +1,171 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+import 'package:archive/archive_io.dart';
+import 'package:crypto/crypto.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+Database openDb(String path) {
+  final d=sqlite3.open(path);
+  d.execute('''CREATE TABLE IF NOT EXISTS pages(h TEXT PRIMARY KEY, data BLOB NOT NULL, packed INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS titles(id TEXT PRIMARY KEY, meta TEXT NOT NULL, chapters TEXT NOT NULL, pos INTEGER NOT NULL DEFAULT 0);''');
+  return d;
+}
+String key(List<List<String>> groups)=>sha256.convert(utf8.encode(jsonEncode(groups))).toString();
+String natural(String s)=>s.toLowerCase().replaceAllMapped(RegExp(r'\d+'),(m)=>m[0]!.padLeft(20,'0'));
+void tx(Database d, void Function() action){d.execute('BEGIN');try{action();d.execute('COMMIT');}catch(_){d.execute('ROLLBACK');rethrow;}}
+void importZip(String db,String file,bool split){
+  final stream=InputFileStream(file);
+  final d=openDb(db);
+  try{
+    final archive=ZipDecoder().decodeBuffer(stream);
+    final map=<String,Map<String,List<ArchiveFile>>>{};
+    for(final e in archive.files){
+      if(!e.isFile || !RegExp(r'\.(jpe?g|png|webp|gif|bmp)$',caseSensitive:false).hasMatch(e.name))continue;
+      final parts=e.name.replaceAll('\\','/').split('/');
+      if(parts.any((s)=>s.isEmpty||s.startsWith('.')||s=='__MACOSX'))continue;
+      final title=split&&parts.length>1?parts.first:p.basenameWithoutExtension(file);
+      final dirs=parts.sublist(split&&parts.length>1?1:0,parts.length-1);
+      final chapter=dirs.isEmpty?'Глава 1':dirs.join(' / ');
+      (map.putIfAbsent(title,()=>{}).putIfAbsent(chapter,()=>[])).add(e);
+    }
+    if(map.isEmpty)throw FormatException('В архиве нет поддерживаемых изображений');
+    for(final title in map.keys){
+      final chapters=map[title]!;
+      final names=chapters.keys.toList()..sort((a,b)=>natural(a).compareTo(natural(b)));
+      tx(d,(){
+        final groups=<List<String>>[];
+        for(final name in names){
+          final files=chapters[name]!..sort((a,b)=>natural(a.name).compareTo(natural(b.name)));
+          final hashes=<String>[];
+          for(final e in files){
+            if(e.size>64*1024*1024)throw FormatException('Страница больше 64 МиБ: ${e.name}');
+            final raw=e.content as List<int>;
+            if(raw.length!=e.size)throw FormatException('Неверный размер страницы');
+            final hash=sha256.convert(raw).toString();
+            hashes.add(hash);
+            if(d.select('SELECT 1 FROM pages WHERE h=?',[hash]).isEmpty){
+              final packed=ZLibCodec(level:9).encode(raw);
+              final use=packed.length<raw.length;
+              d.execute('INSERT INTO pages VALUES (?,?,?)',[hash,Uint8List.fromList(use?packed:raw),use?1:0]);
+            }
+            e.clear();
+          }
+          groups.add(hashes);
+        }
+        d.execute('INSERT OR IGNORE INTO titles VALUES (?,?,?,0)',[key(groups),jsonEncode({'Название':title}),jsonEncode([for(var i=0;i<names.length;i++){'name':names[i],'pages':groups[i]}])]);
+      });
+    }
+  }finally{d.dispose();stream.close();}
+}
+void merge(String db,String from,bool update){
+  final d=openDb(db);
+  try{
+    d.execute('ATTACH DATABASE ? AS incoming',[from]);
+    tx(d,(){
+      d.execute('INSERT OR IGNORE INTO pages SELECT h,data,packed FROM incoming.pages');
+      if(update)d.execute('UPDATE titles SET meta=(SELECT i.meta FROM incoming.titles i WHERE i.id=titles.id) WHERE id IN (SELECT id FROM incoming.titles)');
+      d.execute('INSERT OR IGNORE INTO titles SELECT id,meta,chapters,pos FROM incoming.titles');
+    });
+  }finally{d.dispose();}
+}
+void main() async {
+ WidgetsFlutterBinding.ensureInitialized();
+ final exe=File(Platform.resolvedExecutable).parent;
+ final dir=Platform.isWindows&&File(p.join(exe.path,'portable.flag')).existsSync()?exe:await getApplicationSupportDirectory();
+ await dir.create(recursive:true);
+ final path=p.join(dir.path,'MangaShelf.library');
+ runApp(MaterialApp(debugShowCheckedModeBanner:false,theme:ThemeData.dark(useMaterial3:true).copyWith(colorScheme:ColorScheme.fromSeed(seedColor:Colors.deepOrange,brightness:Brightness.dark)),home:Shelf(path)));
+}
+Uint8List pixels(Database d,String hash){
+ final row=d.select('SELECT data,packed FROM pages WHERE h=?',[hash]).first;
+ final b=row['data'] as Uint8List;
+ return row['packed']==0?b:Uint8List.fromList(zlib.decode(b));
+}
+class Shelf extends StatefulWidget {final String path; const Shelf(this.path,{super.key}); @override State<Shelf> createState()=>_Shelf();}
+class _Shelf extends State<Shelf>{
+ late final Database d=openDb(widget.path);
+ bool busy=false, split=false, update=false, tags=false;
+ String q='';
+ @override void dispose(){d.dispose();super.dispose();}
+ Future<void> job(Future<void> Function() action)async{
+  setState(()=>busy=true);
+  try{await action();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
+  finally{if(mounted)setState(()=>busy=false);}
+ }
+ Future<void> edit(String id,Map<String,dynamic> meta)async{
+  final c={for(final k in ['Название','Альтернативные названия','Автор','Год','Статус','Теги','Описание'])k:TextEditingController(text:meta[k]?.toString()??'')};
+  final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Карточка тайтла'),content:SizedBox(width:480,child:SingleChildScrollView(child:Column(children:[for(final k in c.keys)TextField(controller:c[k],decoration:InputDecoration(labelText:k),maxLines:k=='Описание'?4:1)]))),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Отмена')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Сохранить'))]));
+  if(ok==true&&mounted)setState(()=>d.execute('UPDATE titles SET meta=? WHERE id=?',[jsonEncode(c.map((k,v)=>MapEntry(k,v.text))),id]));
+  for(final v in c.values){v.dispose();}
+ }
+ @override Widget build(BuildContext context){
+  final rows=d.select('SELECT * FROM titles').map((r)=>(r:r,m:jsonDecode(r['meta']) as Map<String,dynamic>)).where((e)=>e.m.values.join(' ').toLowerCase().contains(q)).toList();
+  final sort=tags?'Теги':'Название'; rows.sort((a,b)=>(a.m[sort]??'').toString().toLowerCase().compareTo((b.m[sort]??'').toString().toLowerCase()));
+  final path=widget.path;
+  return Scaffold(appBar:AppBar(title:const Text('MangaShelf  •  Библиотека')),body:Column(children:[
+   Padding(padding:const EdgeInsets.all(12),child:Wrap(spacing:8,runSpacing:6,children:[
+    FilledButton.icon(icon:const Icon(Icons.add),label:const Text('ZIP / CBZ'),onPressed:busy?null:()=>job(()async{
+     final files=await FilePicker.platform.pickFiles(allowMultiple:true,type:FileType.custom,allowedExtensions:['zip','cbz']);
+     final mode=split;
+     for(final f in files?.files??<PlatformFile>[]){final source=f.path;if(source==null)throw StateError('Файл недоступен');await Isolate.run(()=>importZip(path,source,mode));}
+    })),
+    FilterChip(label:const Text('Папки = тайтлы'),selected:split,onSelected:busy?null:(v)=>setState(()=>split=v)),
+    FilterChip(label:const Text('Сортировать по тегам'),selected:tags,onSelected:(v)=>setState(()=>tags=v)),
+    FilterChip(label:const Text('Обновлять карточки'),selected:update,onSelected:busy?null:(v)=>setState(()=>update=v)),
+    OutlinedButton(onPressed:busy?null:()=>job(()async{
+     if(Platform.isAndroid){
+      final n=await File(path).length();if(n>64*1024*1024)throw StateError('Экспорт Android ограничен 64 МиБ. Большую библиотеку сохраняйте на ПК.');
+      await FilePicker.platform.saveFile(fileName:'MangaShelf-backup.library',bytes:await File(path).readAsBytes());
+     }else{
+      final target=await FilePicker.platform.saveFile(fileName:'MangaShelf-backup.library');
+      if(target!=null){if(p.equals(p.absolute(target),p.absolute(path)))throw StateError('Выберите другой файл');await File(path).copy(target);}
+     }
+    }),child:const Text('Резервная копия')),
+    OutlinedButton(onPressed:busy?null:()=>job(()async{
+     final f=await FilePicker.platform.pickFiles();final selected=f?.files.single.path;final refresh=update;
+     if(selected!=null)await Isolate.run(()=>merge(path,selected,refresh));
+    }),child:const Text('Объединить')),
+   ])),
+   Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Название, автор, тег…'),onChanged:(v)=>setState(()=>q=v.toLowerCase().trim()))),
+   if(busy)const LinearProgressIndicator(),
+   Expanded(child:GridView.builder(padding:const EdgeInsets.all(12),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:230,mainAxisExtent:252,crossAxisSpacing:10,mainAxisSpacing:10),itemCount:rows.length,itemBuilder:(ctx,i){
+    final r=rows[i].r;final m=rows[i].m;final id=r['id'] as String;final ch=jsonDecode(r['chapters']) as List;
+    return Card(clipBehavior:Clip.antiAlias,child:Column(children:[Expanded(child:InkWell(onTap:busy?null:()async{await Navigator.push(context,MaterialPageRoute(builder:(_)=>Reader(d,id,m['Название']?.toString()??'',ch,r['pos'] as int)));if(mounted)setState((){});},child:SizedBox.expand(child:Image.memory(pixels(d,ch.first['pages'][0]),cacheWidth:320,fit:BoxFit.cover,errorBuilder:(_,__,___)=>const Icon(Icons.broken_image))))),ListTile(dense:true,title:Text(m['Название']??'',maxLines:1,overflow:TextOverflow.ellipsis),subtitle:Text(m['Теги']??'',maxLines:1,overflow:TextOverflow.ellipsis),trailing:IconButton(onPressed:busy?null:()=>edit(id,m),icon:const Icon(Icons.edit)))]));
+   }))
+  ]));
+ }
+}
+class Reader extends StatefulWidget{
+ final Database d;final String id,title;final List chapters;final int start;
+ const Reader(this.d,this.id,this.title,this.chapters,this.start,{super.key});
+ @override State<Reader> createState()=>_Reader();
+}
+class _Reader extends State<Reader>{
+ late final hashes=[for(final c in widget.chapters)...(c['pages'] as List).cast<String>()];
+ late final offsets=[for(int k=0;k<widget.chapters.length;k++) widget.chapters.take(k).fold<int>(0,(a,c)=>a+(c['pages'] as List).length)];
+ late int pos=widget.start.clamp(0,hashes.length-1).toInt();
+ int mode=0;bool rtl=true, contrast=false, fit=false;
+ PageController? pc;
+ void save(int n){pos=n;widget.d.execute('UPDATE titles SET pos=? WHERE id=?',[pos,widget.id]);}
+ void move(int n){n=n.clamp(0,hashes.length-1).toInt();if(mode==2){pc?.jumpToPage(n);}setState(()=>save(n));}
+ Widget page(int n,{bool cover=false}){
+  final img=Image.memory(pixels(widget.d,hashes[n]),fit:fit?BoxFit.contain:BoxFit.fitWidth,filterQuality:FilterQuality.high,errorBuilder:(_,__,___)=>const Center(child:Text('Страница не открылась')));
+  return contrast?ColorFiltered(colorFilter:const ColorFilter.matrix([1.18,0,0,0,-18,0,1.18,0,0,-18,0,0,1.18,0,-18,0,0,0,1,0]),child:img):img;
+ }
+ @override void dispose(){pc?.dispose();super.dispose();}
+ @override Widget build(BuildContext context){
+  if(mode==2)pc??=PageController(initialPage:pos);
+  final step=mode==1?2:1;
+  return Scaffold(appBar:AppBar(title:Text(widget.title),actions:[IconButton(tooltip:'Направление чтения',onPressed:()=>setState(()=>rtl=!rtl),icon:Icon(rtl?Icons.arrow_back:Icons.arrow_forward)),IconButton(tooltip:'Контрастный текст',onPressed:()=>setState(()=>contrast=!contrast),icon:Icon(contrast?Icons.contrast:Icons.tonality)),IconButton(tooltip:'Целиком / по ширине',onPressed:()=>setState(()=>fit=!fit),icon:const Icon(Icons.fit_screen))]),body:Column(children:[Wrap(spacing:8,children:[DropdownButton<int>(value:mode,items:const [DropdownMenuItem(value:0,child:Text('Страница')),DropdownMenuItem(value:1,child:Text('Разворот')),DropdownMenuItem(value:2,child:Text('Вертикально'))],onChanged:(v){if(v==null||v==mode)return;final old=pc;setState((){pc=null;mode=v;});if(old!=null)WidgetsBinding.instance.addPostFrameCallback((_)=>old.dispose());}),PopupMenuButton<int>(tooltip:'Главы',onSelected:move,itemBuilder:(_)=>[for(var i=0;i<offsets.length;i++)PopupMenuItem(value:offsets[i],child:Text(widget.chapters[i]['name']))],child:const Padding(padding:EdgeInsets.all(14),child:Text('Главы')))]),
+   Expanded(child:mode==2?PageView.builder(controller:pc,scrollDirection:Axis.vertical,itemCount:hashes.length,onPageChanged:(v)=>setState(()=>save(v)),itemBuilder:(_,i)=>InteractiveViewer(maxScale:5,child:Center(child:page(i)))):LayoutBuilder(builder:(_,box)=>GestureDetector(behavior:HitTestBehavior.opaque,onTapUp:(e){final right=e.localPosition.dx>box.maxWidth/2;move(pos+((right!=rtl)?step:-step));},child:InteractiveViewer(maxScale:5,key:ValueKey('$pos/$mode'),child:fit?Center(child:sheet()):SingleChildScrollView(child:sheet())))),
+   Row(mainAxisAlignment:MainAxisAlignment.center,children:[IconButton(onPressed:pos>0?()=>move(pos-step):null,icon:const Icon(Icons.chevron_left)),Text('${pos+1} / ${hashes.length}'),IconButton(onPressed:pos+step<hashes.length?()=>move(pos+step):null,icon:const Icon(Icons.chevron_right))])
+  ]));
+ }
+ Widget sheet()=>mode==1?Row(textDirection:rtl?TextDirection.rtl:TextDirection.ltr,children:[Expanded(child:page(pos)),if(pos+1<hashes.length)Expanded(child:page(pos+1))]):SizedBox(width:double.infinity,child:page(pos));
+}
