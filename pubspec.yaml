@@ -19,3 +19,5 @@ dependencies:
   pdfx: ^2.11.1
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/tdv_banner.png
