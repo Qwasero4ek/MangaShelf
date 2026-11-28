@@ -272,33 +272,75 @@ child: Text('Показать баннер'),
 body: Column(children: [
 if (_bannerMode != 0)
 Card(
-margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-child: Padding(
-padding: const EdgeInsets.only(left: 12, right: 4),
-child: Row(
+margin: const EdgeInsets.only(top: 8),
+shape: const RoundedRectangleBorder(),
+clipBehavior: Clip.antiAlias,
+child: SizedBox(
+width: double.infinity,
+height: _bannerMode == 2 ? 200 : 56,
+child: Stack(
+fit: StackFit.expand,
 children: [
-Expanded(
+Image.asset(
+'assets/images/tdv_banner.png',
+fit: BoxFit.cover,
+alignment: Alignment.center,
+),
+const DecoratedBox(
+decoration: BoxDecoration(
+gradient: LinearGradient(
+begin: Alignment.topCenter,
+end: Alignment.bottomCenter,
+colors: [Colors.black38, Colors.transparent, Colors.black87],
+),
+),
+),
+Positioned(
+left: 16,
+right: _bannerMode == 2 ? 16 : 104,
+bottom: _bannerMode == 2 ? 14 : 0,
+top: _bannerMode == 2 ? null : 0,
 child: Column(
 mainAxisSize: MainAxisSize.min,
+mainAxisAlignment: MainAxisAlignment.center,
 crossAxisAlignment: CrossAxisAlignment.start,
 children: [
 const Text(
 'Twin Dragon Vault',
-style: TextStyle(fontWeight: FontWeight.bold),
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+style: TextStyle(
+color: Colors.white,
+fontSize: 18,
+fontWeight: FontWeight.bold,
 ),
-if (_bannerMode == 2) ...[
-const Text('Библиотека под охраной'),
-const SizedBox(height: 8),
-Image.asset(
-'assets/images/tdv_banner.png',
-width: double.infinity,
-fit: BoxFit.fitWidth,
+),
+if (_bannerMode == 2)
+const Text(
+'Библиотека под охраной',
+style: TextStyle(color: Colors.white),
 ),
 ],
-],
 ),
 ),
+if (_bannerMode == 1)
+Positioned.fill(
+child: Material(
+color: Colors.transparent,
+child: InkWell(
+onTap: () => setState(() => _bannerMode = 2),
+),
+),
+),
+Positioned(
+top: _bannerMode == 2 ? 4 : 0,
+bottom: _bannerMode == 2 ? null : 0,
+right: 4,
+child: Row(
+mainAxisSize: MainAxisSize.min,
+children: [
 IconButton(
+color: Colors.white,
 tooltip: _bannerMode == 2 ? 'Свернуть' : 'Развернуть',
 icon: Icon(
 _bannerMode == 2 ? Icons.expand_less : Icons.expand_more,
@@ -308,9 +350,13 @@ _bannerMode = _bannerMode == 2 ? 1 : 2;
 }),
 ),
 IconButton(
-tooltip: 'Закрыть баннер',
+color: Colors.white,
+tooltip: 'Скрыть баннер',
 icon: const Icon(Icons.close),
 onPressed: () => setState(() => _bannerMode = 0),
+),
+],
+),
 ),
 ],
 ),
