@@ -36,6 +36,22 @@ jobs:
           dart run flutter_launcher_icons
       - name: Set Android app name
         run: sed -i 's/android:label="[^"]*"/android:label="Twin Dragon Vault"/' android/app/src/main/AndroidManifest.xml
+      - name: Install Android backup handler
+        run: |
+          target="$(find android/app/src/main -type f -name MainActivity.kt -print -quit)"
+          if [ -z "$target" ]; then
+            echo "MainActivity.kt not found"
+            exit 1
+          fi
+
+          package="$(sed -n 's/^package[[:space:]]\+//p' "$target" | head -n 1)"
+          if [ -z "$package" ]; then
+             echo "Android package not found in $target"
+             exit 1
+          fi
+
+          sed "s/^package tdv\.template$/package $package/" tool/MainActivity.kt > "$target"
+
       - name: Build APK
         run: flutter build apk --debug
       - uses: actions/upload-artifact@v4
