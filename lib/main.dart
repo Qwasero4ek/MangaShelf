@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' hide Row;
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
+import 'package:pdfx/pdfx.dart' as pdfx;
 
 Database openDb(String path) {
   final d=sqlite3.open(path);
@@ -210,7 +211,40 @@ if (source == null) throw StateError('Файл недоступен');
 await runZipImport(path, source, mode);
 }
     })),
-    FilterChip(label:const Text('Папки = тайтлы'),selected:split,onSelected:busy?null:(v)=>setState(()=>split=v)),
+    FilledButton.icon(
+icon: const Icon(Icons.picture_as_pdf),
+label: const Text('Открыть PDF'),
+onPressed: busy ? null : () async {
+try {
+final result = await FilePicker.platform.pickFiles(
+type: FileType.custom,
+allowedExtensions: ['pdf'],
+);
+if (!mounted || result == null || result.files.isEmpty) return;
+
+final file = result.files.first;
+final pdfPath = file.path;
+if (pdfPath == null) {
+ScaffoldMessenger.of(context).showSnackBar(
+const SnackBar(content: Text('Файл PDF недоступен')),
+);
+return;
+}
+
+await Navigator.of(context).push<void>(
+MaterialPageRoute<void>(
+builder: (_) => _PdfReader(path: pdfPath, title: file.name),
+),
+);
+} catch (_) {
+if (!mounted) return;
+ScaffoldMessenger.of(context).showSnackBar(
+const SnackBar(content: Text('Не удалось открыть PDF')),
+);
+}
+},
+),
+     FilterChip(label:const Text('Папки = тайтлы'),selected:split,onSelected:busy?null:(v)=>setState(()=>split=v)),
     FilterChip(label:const Text('Сортировать по тегам'),selected:tags,onSelected:(v)=>setState(()=>tags=v)),
     FilterChip(label:const Text('Обновлять карточки'),selected:update,onSelected:busy?null:(v)=>setState(()=>update=v)),
     OutlinedButton(onPressed:busy?null:()=>job(()async{
@@ -571,6 +605,49 @@ icon: const Icon(Icons.chevron_right),
 ],
 ),
 ],
+),
+);
+}
+}
+class _PdfReader extends StatefulWidget {
+const _PdfReader({required this.path, required this.title});
+
+final String path;
+final String title;
+
+@override
+State<_PdfReader> createState() => _PdfReaderState();
+}
+
+class _PdfReaderState extends State<_PdfReader> {
+late final pdfx.PdfControllerPinch _controller;
+
+@override
+void initState() {
+super.initState();
+_controller = pdfx.PdfControllerPinch(
+document: pdfx.PdfDocument.openFile(widget.path),
+);
+}
+
+@override
+void dispose() {
+_controller.dispose();
+super.dispose();
+}
+
+@override
+Widget build(BuildContext context) {
+return Scaffold(
+appBar: AppBar(title: Text(widget.title)),
+body: pdfx.PdfViewPinch(
+controller: _controller,
+onDocumentError: (_) {
+if (!mounted) return;
+ScaffoldMessenger.of(context).showSnackBar(
+const SnackBar(content: Text('Не удалось прочитать PDF')),
+);
+},
 ),
 );
 }
