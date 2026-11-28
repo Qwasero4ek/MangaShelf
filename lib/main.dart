@@ -116,6 +116,56 @@ return (meta['Жанры']?.toString() ?? '')
   try{await action();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
   finally{if(mounted)setState(()=>busy=false);}
  }
+Future<void> deleteTitle(String id, String title) async {
+if (busy) return;
+
+final confirmed = await showDialog<bool>(
+context: context,
+builder: (ctx) => AlertDialog(
+title: const Text('Удалить тайтл?'),
+content: Text('«$title» и его прогресс чтения будут удалены.'),
+actions: [
+TextButton(
+onPressed: () => Navigator.of(ctx).pop(false),
+child: const Text('Отмена'),
+),
+FilledButton(
+onPressed: () => Navigator.of(ctx).pop(true),
+child: const Text('Удалить'),
+),
+],
+),
+);
+
+if (!mounted || confirmed != true || busy) return;
+
+await job(() async {
+Set<String> pageHashes(String chaptersJson) => {
+for (final chapter in jsonDecode(chaptersJson) as List)
+for (final hash in chapter['pages'] as List) hash as String,
+};
+
+tx(d, () {
+final selected = d.select(
+'SELECT chapters FROM titles WHERE id=?',
+[id],
+);
+if (selected.isEmpty) return;
+
+final unused = pageHashes(selected.single['chapters'] as String);
+d.execute('DELETE FROM titles WHERE id=?', [id]);
+
+for (final row in d.select('SELECT chapters FROM titles')) {
+unused.removeAll(pageHashes(row['chapters'] as String));
+if (unused.isEmpty) break;
+}
+
+for (final hash in unused) {
+d.execute('DELETE FROM pages WHERE h=?', [hash]);
+}
+});
+});
+}
 Future<void> edit(String id, Map<String, dynamic> meta) async {
 final controllers = <String, TextEditingController>{
 for (final key in [
@@ -346,7 +396,74 @@ if (value != null) setState(() => selectedGenre = value);
     if(busy)const LinearProgressIndicator(),
    Expanded(child:GridView.builder(padding:const EdgeInsets.all(12),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:230,mainAxisExtent:252,crossAxisSpacing:10,mainAxisSpacing:10),itemCount:rows.length,itemBuilder:(ctx,i){
     final r=rows[i].r;final m=rows[i].m;final id=r['id'] as String;final ch=jsonDecode(r['chapters']) as List;
-    return Card(clipBehavior:Clip.antiAlias,child:Column(children:[Expanded(child:InkWell(onTap:busy?null:()async{await Navigator.push(context,MaterialPageRoute(builder:(_)=>Reader(d,id,m['Название']?.toString()??'',ch,r['pos'] as int)));if(mounted)setState((){});},child:SizedBox.expand(child:Image.memory(pixels(d,ch.first['pages'][0]),cacheWidth:320,fit:BoxFit.cover,errorBuilder:(_,__,___)=>const Icon(Icons.broken_image))))),ListTile(dense:true,title:Text(m['Название']??'',maxLines:1,overflow:TextOverflow.ellipsis),subtitle:Text(m['Теги']??'',maxLines:1,overflow:TextOverflow.ellipsis),trailing:IconButton(onPressed:busy?null:()=>edit(id,m),icon:const Icon(Icons.edit)))]));
+  return Card(
+clipBehavior: Clip.antiAlias,
+child: Column(
+children: [
+Expanded(
+child: InkWell(
+onTap: busy
+? null
+: () async {
+await Navigator.push(
+context,
+MaterialPageRoute(
+builder: (_) => Reader(
+d,
+id,
+m['Название']?.toString() ?? '',
+ch,
+r['pos'] as int,
+),
+),
+);
+if (mounted) setState(() {});
+},
+child: SizedBox.expand(
+child: Image.memory(
+pixels(d, ch.first['pages'][0]),
+cacheWidth: 320,
+fit: BoxFit.cover,
+errorBuilder: (_, __, ___) => const Icon(Icons.broken_image),
+),
+),
+),
+),
+ListTile(
+dense: true,
+title: Text(
+m['Название']?.toString() ?? '',
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+),
+subtitle: Text(
+m['Теги']?.toString() ?? '',
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+),
+trailing: PopupMenuButton<String>(
+enabled: !busy,
+tooltip: 'Действия с тайтлом',
+onSelected: (action) async {
+if (busy) return;
+if (action == 'edit') {
+await edit(id, m);
+} else if (action == 'delete') {
+await deleteTitle(
+id,
+m['Название']?.toString() ?? 'Без названия',
+);
+}
+},
+itemBuilder: (_) => const [
+PopupMenuItem(value: 'edit', child: Text('Редактировать')),
+PopupMenuItem(value: 'delete', child: Text('Удалить тайтл')),
+],
+),
+),
+],
+),
+);
    }))
   ]));
  }
