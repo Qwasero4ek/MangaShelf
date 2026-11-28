@@ -1,3 +1,4 @@
+
 name: Build MangaShelf APK
 
 'on':
@@ -33,6 +34,8 @@ jobs:
             image_path: "app_icon.png"
           EOF
           dart run flutter_launcher_icons
+      - name: Set Android app name
+        run: sed -i 's/android:label="[^"]*"/android:label="Twin Dragon Vault"/' android/app/src/main/AndroidManifest.xml
       - name: Build APK
         run: flutter build apk --debug
       - uses: actions/upload-artifact@v4
