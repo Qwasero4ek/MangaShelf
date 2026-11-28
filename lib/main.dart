@@ -94,7 +94,9 @@ Uint8List pixels(Database d,String hash){
  return row['packed']==0?b:Uint8List.fromList(zlib.decode(b));
 }
 class Shelf extends StatefulWidget {final String path; const Shelf(this.path,{super.key}); @override State<Shelf> createState()=>_Shelf();}
-class _Shelf extends State<Shelf>{
+class _Shelf extends State<Shelf>{ 
+// 0 — скрыт, 1 — свёрнут, 2 — развёрнут.
+int _bannerMode = 2;
  late final Database d=openDb(widget.path);
  bool busy=false, split=false, update=false, tags=false;
  String q='';
@@ -200,7 +202,62 @@ return matchesQuery &&
 }).toList();
   final sort=tags?'Теги':'Название'; rows.sort((a,b)=>(a.m[sort]??'').toString().toLowerCase().compareTo((b.m[sort]??'').toString().toLowerCase()));
   final path=widget.path;
-  return Scaffold(appBar:AppBar(title:const Text('MangaShelf  •  Библиотека')),body:Column(children:[
+return Scaffold(
+appBar: AppBar(
+title: const Text('TDV'),
+actions: [
+if (_bannerMode == 0)
+PopupMenuButton<int>(
+onSelected: (mode) => setState(() => _bannerMode = mode),
+itemBuilder: (context) => const [
+PopupMenuItem(
+value: 2,
+child: Text('Показать баннер'),
+),
+],
+),
+],
+),
+body: Column(children: [
+if (_bannerMode != 0)
+Card(
+margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+child: Padding(
+padding: const EdgeInsets.only(left: 12, right: 4),
+child: Row(
+children: [
+Expanded(
+child: Column(
+mainAxisSize: MainAxisSize.min,
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+const Text(
+'Twin Dragon Vault',
+style: TextStyle(fontWeight: FontWeight.bold),
+),
+if (_bannerMode == 2)
+const Text('Библиотека под охраной'),
+],
+),
+),
+IconButton(
+tooltip: _bannerMode == 2 ? 'Свернуть' : 'Развернуть',
+icon: Icon(
+_bannerMode == 2 ? Icons.expand_less : Icons.expand_more,
+),
+onPressed: () => setState(() {
+_bannerMode = _bannerMode == 2 ? 1 : 2;
+}),
+),
+IconButton(
+tooltip: 'Закрыть баннер',
+icon: const Icon(Icons.close),
+onPressed: () => setState(() => _bannerMode = 0),
+),
+],
+),
+),
+),
    Padding(padding:const EdgeInsets.all(12),child:Wrap(spacing:8,runSpacing:6,children:[
     FilledButton.icon(icon:const Icon(Icons.add),label:const Text('ZIP / CBZ'),onPressed:busy?null:()=>job(()async{
      final files=await FilePicker.platform.pickFiles(allowMultiple:true,type:FileType.custom,allowedExtensions:['zip','cbz']);
