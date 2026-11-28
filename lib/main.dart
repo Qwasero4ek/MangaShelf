@@ -235,8 +235,15 @@ const Text(
 'Twin Dragon Vault',
 style: TextStyle(fontWeight: FontWeight.bold),
 ),
-if (_bannerMode == 2)
+if (_bannerMode == 2) ...[
 const Text('Библиотека под охраной'),
+const SizedBox(height: 8),
+Image.asset(
+'assets/images/tdv_banner.png',
+width: double.infinity,
+fit: BoxFit.fitWidth,
+),
+],
 ],
 ),
 ),
