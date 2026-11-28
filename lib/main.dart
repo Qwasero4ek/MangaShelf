@@ -97,6 +97,15 @@ class _Shelf extends State<Shelf>{
  late final Database d=openDb(widget.path);
  bool busy=false, split=false, update=false, tags=false;
  String q='';
+  String selectedGenre = '';
+
+Set<String> genresOf(Map meta) {
+return (meta['Жанры']?.toString() ?? '')
+.split(RegExp(r'[,;\n]+'))
+.map((value) => value.trim().toLowerCase())
+.where((value) => value.isNotEmpty)
+.toSet();
+}
  @override void dispose(){d.dispose();super.dispose();}
  Future<void> job(Future<void> Function() action)async{
   setState(()=>busy=true);
@@ -175,7 +184,19 @@ controller.dispose();
 }
 }
 } @override Widget build(BuildContext context){
-  final rows=d.select('SELECT * FROM titles').map((r)=>(r:r,m:jsonDecode(r['meta']) as Map<String,dynamic>)).where((e)=>e.m.values.join(' ').toLowerCase().contains(q)).toList();
+final allRows = d.select('SELECT * FROM titles').map((r) {
+return (r: r, m: jsonDecode(r['meta']) as Map<String, dynamic>);
+}).toList();
+
+final genres = allRows.expand((e) => genresOf(e.m)).toSet().toList()
+..sort();
+final activeGenre = genres.contains(selectedGenre) ? selectedGenre : '';
+
+final rows = allRows.where((e) {
+final matchesQuery = e.m.values.join(' ').toLowerCase().contains(q);
+return matchesQuery &&
+(activeGenre.isEmpty || genresOf(e.m).contains(activeGenre));
+}).toList();
   final sort=tags?'Теги':'Название'; rows.sort((a,b)=>(a.m[sort]??'').toString().toLowerCase().compareTo((b.m[sort]??'').toString().toLowerCase()));
   final path=widget.path;
   return Scaffold(appBar:AppBar(title:const Text('MangaShelf  •  Библиотека')),body:Column(children:[
@@ -207,7 +228,23 @@ await runZipImport(path, source, mode);
     }),child:const Text('Объединить')),
    ])),
    Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Название, автор, тег…'),onChanged:(v)=>setState(()=>q=v.toLowerCase().trim()))),
-   if(busy)const LinearProgressIndicator(),
+   if (genres.isNotEmpty)
+Padding(
+padding: const EdgeInsets.symmetric(horizontal: 12),
+child: DropdownButton<String>(
+isExpanded: true,
+value: activeGenre,
+items: [
+const DropdownMenuItem(value: '', child: Text('Все жанры')),
+for (final genre in genres)
+DropdownMenuItem(value: genre, child: Text(genre)),
+],
+onChanged: (value) {
+if (value != null) setState(() => selectedGenre = value);
+},
+),
+),
+    if(busy)const LinearProgressIndicator(),
    Expanded(child:GridView.builder(padding:const EdgeInsets.all(12),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:230,mainAxisExtent:252,crossAxisSpacing:10,mainAxisSpacing:10),itemCount:rows.length,itemBuilder:(ctx,i){
     final r=rows[i].r;final m=rows[i].m;final id=r['id'] as String;final ch=jsonDecode(r['chapters']) as List;
     return Card(clipBehavior:Clip.antiAlias,child:Column(children:[Expanded(child:InkWell(onTap:busy?null:()async{await Navigator.push(context,MaterialPageRoute(builder:(_)=>Reader(d,id,m['Название']?.toString()??'',ch,r['pos'] as int)));if(mounted)setState((){});},child:SizedBox.expand(child:Image.memory(pixels(d,ch.first['pages'][0]),cacheWidth:320,fit:BoxFit.cover,errorBuilder:(_,__,___)=>const Icon(Icons.broken_image))))),ListTile(dense:true,title:Text(m['Название']??'',maxLines:1,overflow:TextOverflow.ellipsis),subtitle:Text(m['Теги']??'',maxLines:1,overflow:TextOverflow.ellipsis),trailing:IconButton(onPressed:busy?null:()=>edit(id,m),icon:const Icon(Icons.edit)))]));
