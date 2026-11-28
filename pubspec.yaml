@@ -16,6 +16,6 @@ dependencies:
   sqlite3: ^2.7.5
   sqlite3_flutter_libs: ^0.5.32
   scrollable_positioned_list: ^0.3.8
-
+  pdfx: ^2.11.1
 flutter:
   uses-material-design: true
