@@ -3,7 +3,7 @@ name: Build MangaShelf APK
 'on':
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [feature/android-library]
     paths: ['.github/workflows/build-apk.yml']
 
 jobs:
@@ -24,6 +24,15 @@ jobs:
             flutter create --platforms=android --project-name manga_shelf .
           fi
           flutter pub get
+      - name: Generate Android launcher icon
+        run: |
+          flutter pub add --dev flutter_launcher_icons
+          cat > flutter_launcher_icons.yaml <<'EOF'
+          flutter_launcher_icons:
+            android: true
+            image_path: "app_icon.png"
+          EOF
+          dart run flutter_launcher_icons
       - name: Build APK
         run: flutter build apk --debug
       - uses: actions/upload-artifact@v4
