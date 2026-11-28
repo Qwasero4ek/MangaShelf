@@ -366,10 +366,25 @@ onPressed: () => setState(() => _bannerMode = 0),
     FilledButton.icon(icon:const Icon(Icons.add),label:const Text('ZIP / CBZ'),onPressed:busy?null:()=>job(()async{
      final files=await FilePicker.platform.pickFiles(allowMultiple:true,type:FileType.custom,allowedExtensions:['zip','cbz']);
      final mode=split;
-    for (final f in files?.files ?? <PlatformFile>[]) {
+    final failed = <String>[];
+
+for (final f in files?.files ?? <PlatformFile>[]) {
+try {
 final source = f.path;
-if (source == null) throw StateError('Файл недоступен');
+if (source == null) {
+throw StateError('Файл недоступен');
+}
 await runZipImport(path, source, mode);
+} catch (error) {
+failed.add('${f.name}: $error');
+}
+}
+
+if (failed.isNotEmpty) {
+throw StateError(
+'Не удалось импортировать файлов: ${failed.length}.\n'
+'${failed.join('\n')}',
+);
 }
     })),
     FilledButton.icon(
