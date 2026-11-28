@@ -111,7 +111,9 @@ for (final key in [
 'Автор',
 'Год',
 'Статус',
+'Жанры',
 'Теги',
+'Ссылка',
 'Описание',
 ])
 key: TextEditingController(text: meta[key]?.toString() ?? ''),
