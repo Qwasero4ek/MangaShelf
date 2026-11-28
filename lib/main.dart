@@ -362,15 +362,39 @@ const SnackBar(content: Text('Не удалось открыть PDF')),
      FilterChip(label:const Text('Папки = тайтлы'),selected:split,onSelected:busy?null:(v)=>setState(()=>split=v)),
     FilterChip(label:const Text('Сортировать по тегам'),selected:tags,onSelected:(v)=>setState(()=>tags=v)),
     FilterChip(label:const Text('Обновлять карточки'),selected:update,onSelected:busy?null:(v)=>setState(()=>update=v)),
-    OutlinedButton(onPressed:busy?null:()=>job(()async{
-     if(Platform.isAndroid){
-      final n=await File(path).length();if(n>64*1024*1024)throw StateError('Экспорт Android ограничен 64 МиБ. Большую библиотеку сохраняйте на ПК.');
-      await FilePicker.platform.saveFile(fileName:'MangaShelf-backup.library',bytes:await File(path).readAsBytes());
-     }else{
-      final target=await FilePicker.platform.saveFile(fileName:'MangaShelf-backup.library');
-      if(target!=null){if(p.equals(p.absolute(target),p.absolute(path)))throw StateError('Выберите другой файл');await File(path).copy(target);}
-     }
-    }),child:const Text('Резервная копия')),
+
+     OutlinedButton(
+onPressed: busy
+? null
+: () => job(() async {
+if (Platform.isAndroid) {
+final temp = await (await getTemporaryDirectory())
+.createTemp('tdv-backup-');
+try {
+final snapshot = p.join(temp.path, 'backup.library');
+d.execute('VACUUM INTO ?', [snapshot]);
+
+await const MethodChannel('tdv/backup').invokeMethod<bool>(
+'saveBackup',
+{'sourcePath': snapshot},
+);
+} finally {
+await temp.delete(recursive: true);
+}
+} else {
+final target = await FilePicker.platform.saveFile(
+fileName: 'MangaShelf-backup.library',
+);
+if (target != null) {
+if (p.equals(p.absolute(target), p.absolute(path))) {
+throw StateError('Выберите другой файл');
+}
+await File(path).copy(target);
+}
+}
+}),
+child: const Text('Резервная копия'),
+),
     OutlinedButton(onPressed:busy?null:()=>job(()async{
      final f=await FilePicker.platform.pickFiles();final selected=f?.files.single.path;final refresh=update;
      if(selected!=null)await Isolate.run(()=>merge(path,selected,refresh));
