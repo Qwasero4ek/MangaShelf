@@ -364,12 +364,21 @@ onPressed: () => setState(() => _bannerMode = 0),
 ),
    Padding(padding:const EdgeInsets.all(12),child:Wrap(spacing:8,runSpacing:6,children:[
     FilledButton.icon(icon:const Icon(Icons.add),label:const Text('ZIP / CBZ'),onPressed:busy?null:()=>job(()async{
-     final files=await FilePicker.platform.pickFiles(allowMultiple:true,type:FileType.custom,allowedExtensions:['zip','cbz']);
+final files = await FilePicker.platform.pickFiles(
+allowMultiple: true,
+type: Platform.isAndroid ? FileType.any : FileType.custom,
+allowedExtensions: Platform.isAndroid ? null : ['zip', 'cbz'],
+);
      final mode=split;
     final failed = <String>[];
 
 for (final f in files?.files ?? <PlatformFile>[]) {
 try {
+final extension = p.extension(f.name).toLowerCase();
+if (extension != '.zip' && extension != '.cbz') {
+throw FormatException('Выберите архив ZIP или CBZ');
+}
+
 final source = f.path;
 if (source == null) {
 throw StateError('Файл недоступен');
