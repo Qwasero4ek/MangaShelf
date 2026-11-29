@@ -22,15 +22,45 @@ CREATE TABLE IF NOT EXISTS titles(id TEXT PRIMARY KEY, meta TEXT NOT NULL, chapt
 String key(List<List<String>> groups)=>sha256.convert(utf8.encode(jsonEncode(groups))).toString();
 String natural(String s)=>s.toLowerCase().replaceAllMapped(RegExp(r'\d+'),(m)=>m[0]!.padLeft(20,'0'));
 void tx(Database d, void Function() action){d.execute('BEGIN');try{action();d.execute('COMMIT');}catch(_){d.execute('ROLLBACK');rethrow;}}
-Future<void> runZipImport(String dbPath, String source, bool mode) async {
-await Isolate.run(() => importZip(dbPath, source, mode));
+Future<int> countNestedCbz(String source) {
+return Isolate.run(() {
+final stream = InputFileStream(source);
+try {
+final archive = ZipDecoder().decodeBuffer(stream);
+return archive.files.where((entry) {
+if (!entry.isFile) return false;
+final parts = entry.name.replaceAll('\\', '/').split('/');
+if (parts.any((part) =>
+part.isEmpty || part.startsWith('.') || part == '__MACOSX')) {
+return false;
+}
+return p.extension(parts.last).toLowerCase() == '.cbz';
+}).length;
+} finally {
+stream.close();
+}
+});
+}
+Future<void> runZipImport(String dbPath, String source, bool mode, [bool? nestedAsSeparateTitles]) async {
+await Isolate.run(() => importZip(dbPath, source, mode, nestedAsSeparateTitles));
 }
 
-void importZip(String db, String file, bool split) {
+void importZip(String db, String file, bool split, [bool? nestedAsSeparateTitles]) {
+    final nestedTempDirs = <Directory>[];
+    final nestedStreams = <InputFileStream>[];
   final stream=InputFileStream(file);
   final d=openDb(db);
   try{
     final archive=ZipDecoder().decodeBuffer(stream);
+    final nestedCbz = archive.files.where((entry) {
+if (!entry.isFile) return false;
+final parts = entry.name.replaceAll('\\', '/').split('/');
+if (parts.any((part) =>
+part.isEmpty || part.startsWith('.') || part == '__MACOSX')) {
+return false;
+}
+return p.extension(parts.last).toLowerCase() == '.cbz';
+}).toList();
     final map=<String,Map<String,List<ArchiveFile>>>{};
     for(final e in archive.files){
       if(!e.isFile || !RegExp(r'\.(jpe?g|png|webp|gif|bmp)$',caseSensitive:false).hasMatch(e.name))continue;
@@ -41,6 +71,37 @@ void importZip(String db, String file, bool split) {
       final chapter=dirs.isEmpty?'Глава 1':dirs.join(' / ');
       (map.putIfAbsent(title,()=>{}).putIfAbsent(chapter,()=>[])).add(e);
     }
+      for (final cbz in nestedCbz) {
+    final cbzName = p.basenameWithoutExtension(cbz.name.replaceAll('\\', '/'));
+    final separate = nestedAsSeparateTitles == true || nestedCbz.length == 1;
+    final title = separate ? cbzName : p.basenameWithoutExtension(file);
+    final chapter = separate ? 'Глава 1' : cbzName;
+
+    final dir = Directory.systemTemp.createTempSync('mangashelf_cbz_');
+    nestedTempDirs.add(dir);
+    final tempPath = p.join(dir.path, 'nested.cbz');
+    final output = OutputFileStream(tempPath);
+    try {
+      cbz.writeContent(output);
+    } finally {
+      output.close();
+    }
+
+    final input = InputFileStream(tempPath);
+    nestedStreams.add(input);
+    final inner = ZipDecoder().decodeBuffer(input);
+    for (final page in inner.files) {
+      if (!page.isFile ||
+          !RegExp(r'\.(jpe?g|png|webp|gif|bmp)$', caseSensitive: false)
+              .hasMatch(page.name)) continue;
+      final parts = page.name.replaceAll('\\', '/').split('/');
+      if (parts.any((s) =>
+          s.isEmpty || s.startsWith('.') || s == '__MACOSX')) continue;
+
+      final chapters = map.putIfAbsent(title, () => {});
+      chapters.putIfAbsent(chapter, () => []).add(page);
+    }
+  }
     if(map.isEmpty)throw FormatException('В архиве нет поддерживаемых изображений');
     for(final title in map.keys){
       final chapters=map[title]!;
@@ -59,7 +120,7 @@ void importZip(String db, String file, bool split) {
             if(d.select('SELECT 1 FROM pages WHERE h=?',[hash]).isEmpty){
               final packed=ZLibCodec(level:9).encode(raw);
               final use=packed.length<raw.length;
-              d.execute('INSERT INTO pages VALUES (?,?,?)',[hash,Uint8List.fromList(use?packed:raw),use?1:0]);
+                          d.execute('INSERT INTO pages (h,data,packed) VALUES (?,?,?)',[hash,use?packed:raw,use?1:0]);
             }
             e.clear();
           }
@@ -68,7 +129,30 @@ void importZip(String db, String file, bool split) {
         d.execute('INSERT OR IGNORE INTO titles VALUES (?,?,?,0)',[key(groups),jsonEncode({'Название':title}),jsonEncode([for(var i=0;i<names.length;i++){'name':names[i],'pages':groups[i]}])]);
       });
     }
-  }finally{d.dispose();stream.close();}
+    } finally {
+    try {
+      d.dispose();
+    } finally {
+      try {
+        stream.close();
+      } finally {
+        for (final input in nestedStreams) {
+          try {
+            input.close();
+          } on FileSystemException {
+            // Продолжаем очистку остальных файлов.
+          }
+        }
+        for (final dir in nestedTempDirs) {
+          try {
+            dir.deleteSync(recursive: true);
+          } on FileSystemException {
+            // Ошибка очистки не должна скрывать ошибку импорта.
+          }
+        }
+      }
+    }
+  }
 }
 void merge(String db,String from,bool update){
   final d=openDb(db);
@@ -438,7 +522,38 @@ final source = f.path;
 if (source == null) {
 throw StateError('Файл недоступен');
 }
-await runZipImport(path, source, mode);
+bool? nestedAsSeparateTitles;
+
+if (extension == '.zip' && await countNestedCbz(source) > 1) {
+if (!mounted) return;
+
+nestedAsSeparateTitles = await showDialog<bool>(
+context: context,
+builder: (dialogContext) => AlertDialog(
+title: const Text('Как добавить вложенные CBZ?'),
+content: Text(f.name),
+actions: [
+TextButton(
+onPressed: () => Navigator.of(dialogContext).pop(),
+child: const Text('Пропустить архив'),
+),
+TextButton(
+onPressed: () => Navigator.of(dialogContext).pop(false),
+child: const Text('Главы одного тайтла'),
+),
+TextButton(
+onPressed: () => Navigator.of(dialogContext).pop(true),
+child: const Text('Отдельные тайтлы'),
+),
+],
+),
+);
+
+if (!mounted) return;
+if (nestedAsSeparateTitles == null) continue;
+}
+
+await runZipImport(path, source, mode, nestedAsSeparateTitles);
 } catch (error) {
 failed.add('${f.name}: $error');
 }
