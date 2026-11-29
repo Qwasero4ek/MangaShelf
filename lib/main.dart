@@ -595,7 +595,6 @@ errorBuilder: (_, __, ___) => const Icon(Icons.broken_image),
 ),
 ),
 ),
-),
 ListTile(
 dense: true,
 title: Text(
