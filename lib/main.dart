@@ -116,7 +116,47 @@ return (meta['Жанры']?.toString() ?? '')
   try{await action();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
   finally{if(mounted)setState(()=>busy=false);}
  }
-Future<void> deleteTitle(String id, String title) async {
+Future<void> importPdf(PlatformFile file) async {
+if (p.extension(file.name).toLowerCase() != '.pdf') {
+throw const FormatException('Выберите файл PDF');
+}
+
+final source = file.path;
+if (source == null) {
+throw StateError('Файл PDF недоступен');
+}
+
+final dir = Directory(p.join(p.dirname(widget.path), 'pdf'));
+await dir.create(recursive: true);
+
+final id = 'pdf-${DateTime.now().microsecondsSinceEpoch}';
+final name = '$id.pdf';
+final target = File(p.join(dir.path, name));
+
+try {
+await File(source).copy(target.path);
+
+final document = await pdfx.PdfDocument.openFile(target.path);
+await document.close();
+
+d.execute(
+'INSERT INTO titles (id, meta, chapters, pos) VALUES (?, ?, ?, ?)',
+[
+id,
+jsonEncode({
+'Название': p.basenameWithoutExtension(file.name),
+'pdfFile': name,
+}),
+'[]',
+0,
+],
+);
+} catch (_) {
+if (await target.exists()) await target.delete();
+rethrow;
+}
+}
+  Future<void> deleteTitle(String id, String title) async {
 if (busy) return;
 
 final confirmed = await showDialog<bool>(
@@ -140,7 +180,22 @@ child: const Text('Удалить'),
 if (!mounted || confirmed != true || busy) return;
 
 await job(() async {
-Set<String> pageHashes(String chaptersJson) => {
+final rows = d.select('SELECT meta FROM titles WHERE id = ?', [id]);
+if (rows.isNotEmpty) {
+final meta = jsonDecode(rows.first['meta'] as String);
+final pdfFile = meta['pdfFile'];
+
+// Удаляем только копию с именем, которое создал importPdf.
+if (id.startsWith('pdf-') &&
+pdfFile == '$id.pdf' &&
+p.basename('$id.pdf') == '$id.pdf') {
+final copy = File(p.join(p.dirname(widget.path), 'pdf', '$id.pdf'));
+if (await copy.exists()) {
+await copy.delete();
+}
+}
+}
+  Set<String> pageHashes(String chaptersJson) => {
 for (final chapter in jsonDecode(chaptersJson) as List)
 for (final hash in chapter['pages'] as List) hash as String,
 };
@@ -398,35 +453,44 @@ throw StateError(
     })),
     FilledButton.icon(
 icon: const Icon(Icons.picture_as_pdf),
-label: const Text('Открыть PDF'),
-onPressed: busy ? null : () async {
-try {
+label: const Text('Добавить PDF'),
+onPressed: busy
+? null
+: () async {
 final result = await FilePicker.platform.pickFiles(
 type: FileType.custom,
 allowedExtensions: ['pdf'],
+allowMultiple: true,
 );
 if (!mounted || result == null || result.files.isEmpty) return;
 
-final file = result.files.first;
-final pdfPath = file.path;
-if (pdfPath == null) {
-ScaffoldMessenger.of(context).showSnackBar(
-const SnackBar(content: Text('Файл PDF недоступен')),
-);
-return;
+setState(() => busy = true);
+var added = 0;
+final failed = <String>[];
+
+try {
+for (final file in result.files) {
+try {
+await importPdf(file);
+added++;
+} catch (_) {
+failed.add(file.name);
+}
+}
+} finally {
+if (mounted) setState(() => busy = false);
 }
 
-await Navigator.of(context).push<void>(
-MaterialPageRoute<void>(
-builder: (_) => _PdfReader(path: pdfPath, title: file.name),
-),
-);
-} catch (_) {
 if (!mounted) return;
 ScaffoldMessenger.of(context).showSnackBar(
-const SnackBar(content: Text('Не удалось открыть PDF')),
+SnackBar(
+content: Text(
+failed.isEmpty
+? 'Добавлено PDF: $added'
+: 'Добавлено PDF: $added. Не удалось добавить: ${failed.join(', ')}',
+),
+),
 );
-}
 },
 ),
      FilterChip(label:const Text('Папки = тайтлы'),selected:split,onSelected:busy?null:(v)=>setState(()=>split=v)),
@@ -490,6 +554,8 @@ if (value != null) setState(() => selectedGenre = value);
     if(busy)const LinearProgressIndicator(),
    Expanded(child:GridView.builder(padding:const EdgeInsets.all(12),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:230,mainAxisExtent:252,crossAxisSpacing:10,mainAxisSpacing:10),itemCount:rows.length,itemBuilder:(ctx,i){
     final r=rows[i].r;final m=rows[i].m;final id=r['id'] as String;final ch=jsonDecode(r['chapters']) as List;
+     final pdfFile = m['pdfFile'] as String?;
+final title = m['Название']?.toString() ?? '';
   return Card(
 clipBehavior: Clip.antiAlias,
 child: Column(
@@ -499,26 +565,33 @@ child: InkWell(
 onTap: busy
 ? null
 : () async {
+if (pdfFile != null) {
+final pdfPath = p.join(p.dirname(widget.path), 'pdf', pdfFile);
 await Navigator.push(
 context,
 MaterialPageRoute(
-builder: (_) => Reader(
-d,
-id,
-m['Название']?.toString() ?? '',
-ch,
-r['pos'] as int,
-),
+builder: (_) => _PdfReader(path: pdfPath, title: title),
 ),
 );
+} else {
+await Navigator.push(
+context,
+MaterialPageRoute(
+builder: (_) => Reader(d, id, title, ch, r['pos'] as int),
+),
+);
+}
 if (mounted) setState(() {});
 },
 child: SizedBox.expand(
-child: Image.memory(
+child: pdfFile != null
+? const Center(child: Icon(Icons.picture_as_pdf, size: 56))
+: Image.memory(
 pixels(d, ch.first['pages'][0]),
 cacheWidth: 320,
 fit: BoxFit.cover,
 errorBuilder: (_, __, ___) => const Icon(Icons.broken_image),
+),
 ),
 ),
 ),
