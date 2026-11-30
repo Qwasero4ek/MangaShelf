@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS titles(
 id TEXT PRIMARY KEY,
 meta TEXT NOT NULL,
 chapters TEXT NOT NULL,
-pos INTEGER NOT NULL DEFAULT 0
+pos INTEGER NOT NULL DEFAULT 0,
+started INTEGER NOT NULL DEFAULT 0
 );
 ''');
 
@@ -42,6 +43,20 @@ CHECK (source_id <> target_id)
 );
 ''');
 
+final columns = d.select('PRAGMA table_info(titles)');
+if (!columns.any((column) => column['name'] == 'started')) {
+d.execute('BEGIN');
+try {
+d.execute(
+'ALTER TABLE titles ADD COLUMN started INTEGER NOT NULL DEFAULT 0',
+);
+d.execute('UPDATE titles SET started = 1 WHERE pos > 0');
+d.execute('COMMIT');
+} catch (_) {
+d.execute('ROLLBACK');
+rethrow;
+}
+}
 return d;
 }
 void saveTitleLink(
@@ -898,7 +913,7 @@ return const Center(child: Icon(Icons.menu_book, size: 36));
 @override
 Widget build(BuildContext context) {
 final rows = d.select(
-'SELECT meta, chapters, pos FROM titles WHERE id = ?',
+'SELECT meta, chapters, pos, started FROM titles WHERE id = ?',
 [titleId],
 );
 
@@ -949,9 +964,11 @@ start ?? (current.first['pos'] as int),
 ),
 ),
 );
+d.execute('UPDATE titles SET started = 1 WHERE id = ?', [titleId]);
 if (mounted) setState(() {});
 }
 final savedPos = row['pos'] as int;
+final started = row['started'] == 1;
 final chapterTiles = <Widget>[];
 var offset = 0;
 
@@ -964,15 +981,16 @@ final count = pages is List ? pages.length : 0;
 final start = offset;
 offset += count;
 final chapterName = _text(chapter['name'] ?? chapter['title']);
-
+final canContinue =
+started && count > 0 && savedPos >= start && savedPos < start + count;
 chapterTiles.add(
 ListTile(
 title: Text(chapterName.isEmpty ? 'Глава ${i + 1}' : chapterName),
-subtitle: count > 0 && savedPos >= start && savedPos < start + count
+subtitle: canContinue
 ? Text('Страница ${savedPos - start + 1} из $count')
 : (count > 0 ? Text('$count стр.') : null),
-selected: count > 0 && savedPos >= start && savedPos < start + count,
-trailing: count > 0 && savedPos >= start && savedPos < start + count
+selected: canContinue,
+trailing: canContinue
 ? TextButton(
 onPressed: () => openReader(),
 child: const Text('Продолжить'),
