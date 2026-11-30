@@ -980,6 +980,9 @@ onTap: count == 0 ? null : () => openReader(start: start),
 );
 }
 
+final currentPage = offset > 0
+? (savedPos + 1).clamp(1, offset).toInt()
+: 0;
 final related = <Widget>[];
 for (final link in readTitleLinks(d, titleId)) {
 final targetId = link['titleId'];
@@ -1058,6 +1061,18 @@ appBar: AppBar(title: Text(name)),
 body: Column(
 children: [
 
+if (pdfFile == null && offset > 0)
+Padding(
+padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Text('Страница $currentPage из $offset'),
+const SizedBox(height: 6),
+LinearProgressIndicator(value: currentPage / offset),
+],
+),
+),
 const TabBar(
 tabs: [
 Tab(text: 'О тайтле'),
