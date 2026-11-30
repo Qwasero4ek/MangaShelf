@@ -1043,45 +1043,7 @@ child: Scaffold(
 appBar: AppBar(title: Text(name)),
 body: Column(
 children: [
-SizedBox(
-height: 164,
-child: Stack(
-fit: StackFit.expand,
-children: [
-ColoredBox(
-color: colors.surfaceContainerHighest,
-child: _cover(chapters, pdf: pdfFile != null),
-),
-const ColoredBox(color: Colors.black54),
-Padding(
-padding: const EdgeInsets.all(14),
-child: Row(
-children: [
-ClipRRect(
-borderRadius: BorderRadius.circular(8),
-child: SizedBox(
-width: 88,
-height: double.infinity,
-child: _cover(chapters, pdf: pdfFile != null),
-),
-),
-const SizedBox(width: 14),
-Expanded(
-child: Text(
-name,
-maxLines: 3,
-overflow: TextOverflow.ellipsis,
-style: theme.textTheme.titleLarge?.copyWith(
-color: Colors.white,
-),
-),
-),
-],
-),
-),
-],
-),
-),
+
 const TabBar(
 tabs: [
 Tab(text: 'О тайтле'),
@@ -1094,15 +1056,6 @@ children: [
 ListView(
 padding: const EdgeInsets.all(16),
 children: [
-if (pdfFile != null || offset > 0)
-Align(
-alignment: Alignment.centerLeft,
-child: FilledButton.icon(
-onPressed: () => openReader(),
-icon: const Icon(Icons.play_arrow),
-label: const Text('Читать'),
-),
-),
 if (genres.isNotEmpty) Text('Жанры: $genres'),
 if (tags.isNotEmpty) Text('Теги: $tags'),
 const SizedBox(height: 20),
