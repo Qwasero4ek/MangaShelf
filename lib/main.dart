@@ -769,22 +769,16 @@ child: InkWell(
 onTap: busy
 ? null
 : () async {
-if (pdfFile != null) {
-final pdfPath = p.join(p.dirname(widget.path), 'pdf', pdfFile);
 await Navigator.push(
 context,
 MaterialPageRoute(
-builder: (_) => _PdfReader(path: pdfPath, title: title),
+builder: (_) => _TitleDetailsPage(
+d: d,
+titleId: id,
+libraryPath: widget.path,
+),
 ),
 );
-} else {
-await Navigator.push(
-context,
-MaterialPageRoute(
-builder: (_) => Reader(d, id, title, ch, r['pos'] as int),
-),
-);
-}
 if (mounted) setState(() {});
 },
 child: SizedBox.expand(
@@ -818,13 +812,6 @@ onSelected: (action) async {
 if (busy) return;
 if (action == 'edit') {
 await edit(id, m);
-} else if (action == 'links') {
-await Navigator.push<void>(
-context,
-MaterialPageRoute<void>(
-builder: (_) => _TitleLinksPage(d: d, titleId: id),
-),
-);
 } else if (action == 'delete') {
 await deleteTitle(
 id,
@@ -834,7 +821,6 @@ m['Название']?.toString() ?? 'Без названия',
 },
 itemBuilder: (_) => const [
 PopupMenuItem(value: 'edit', child: Text('Редактировать')),
-PopupMenuItem(value: 'links', child: Text('Связанные тайтлы')),
 PopupMenuItem(value: 'delete', child: Text('Удалить тайтл')),
 ],
 ),
@@ -846,50 +832,314 @@ PopupMenuItem(value: 'delete', child: Text('Удалить тайтл')),
   ]));
  }
 }
-class _TitleLinksPage extends StatelessWidget {
-const _TitleLinksPage({
+class _TitleDetailsPage extends StatelessWidget {
+const _TitleDetailsPage({
 required this.d,
 required this.titleId,
+required this.libraryPath,
 });
 
 final Database d;
 final String titleId;
+final String libraryPath;
 
-static const _labels = <String, String>{
+static const _labels = {
 'prequel': 'Предыстория',
 'sequel': 'Продолжение',
 'spin_off': 'Спин-офф',
+'adaptation': 'Адаптация',
 'alternate': 'Альтернативная история',
 'other': 'Другое',
 };
 
+String _text(Object? value) => value?.toString().trim() ?? '';
+
+String _name(Map meta) {
+final name = _text(meta['Название']);
+return name.isEmpty ? 'Без названия' : name;
+}
+
+Widget _cover(List chapters, {bool pdf = false}) {
+if (pdf) {
+return const Center(child: Icon(Icons.picture_as_pdf, size: 36));
+}
+
+for (final chapter in chapters) {
+if (chapter is! Map) continue;
+final pages = chapter['pages'];
+if (pages is! List || pages.isEmpty || pages.first is! String) {
+continue;
+}
+
+try {
+return Image.memory(
+pixels(d, pages.first as String),
+fit: BoxFit.cover,
+cacheWidth: 720,
+errorBuilder: (_, __, ___) =>
+const Center(child: Icon(Icons.broken_image_outlined)),
+);
+} catch (_) {
+continue;
+}
+}
+
+return const Center(child: Icon(Icons.menu_book, size: 36));
+}
+
 @override
 Widget build(BuildContext context) {
-final tiles = <Widget>[];
-
-for (final link in readTitleLinks(d, titleId)) {
 final rows = d.select(
-'SELECT meta FROM titles WHERE id = ?',
-[link['titleId']],
+'SELECT meta, chapters FROM titles WHERE id = ?',
+[titleId],
 );
-if (rows.isEmpty) continue;
 
-final meta = jsonDecode(rows.first['meta'] as String) as Map;
-final name = meta['Название']?.toString().trim() ?? '';
+if (rows.isEmpty) {
+return Scaffold(
+appBar: AppBar(),
+body: const Center(child: Text('Тайтл не найден')),
+);
+}
 
-tiles.add(
-ListTile(
-title: Text(name.isEmpty ? 'Без названия' : name),
-subtitle: Text(_labels[link['kind']] ?? 'Другое'),
+final row = rows.first;
+final meta = jsonDecode(row['meta'] as String) as Map;
+final chapters = jsonDecode(row['chapters'] as String) as List;
+final name = _name(meta);
+final pdfFile = meta['pdfFile'] as String?;
+final genres = _text(meta['Жанры'] ?? meta['Жанр']);
+final tags = _text(meta['Теги']);
+final theme = Theme.of(context);
+final colors = theme.colorScheme;
+
+Future<void> openReader({int? start}) async {
+if (pdfFile != null) {
+await Navigator.of(context).push(
+MaterialPageRoute(
+builder: (_) => _PdfReader(
+path: p.join(p.dirname(libraryPath), 'pdf', pdfFile),
+title: name,
+),
+),
+);
+return;
+}
+
+final current = d.select(
+'SELECT pos FROM titles WHERE id = ?',
+[titleId],
+);
+if (current.isEmpty) return;
+
+await Navigator.of(context).push(
+MaterialPageRoute(
+builder: (_) => Reader(
+d,
+titleId,
+name,
+chapters,
+start ?? (current.first['pos'] as int),
+),
 ),
 );
 }
 
-return Scaffold(
-appBar: AppBar(title: const Text('Связанные тайтлы')),
-body: tiles.isEmpty
-? const Center(child: Text('Пока нет связанных тайтлов'))
-: ListView(children: tiles),
+final chapterTiles = <Widget>[];
+var offset = 0;
+
+for (var i = 0; i < chapters.length; i++) {
+final chapter = chapters[i];
+if (chapter is! Map) continue;
+
+final pages = chapter['pages'];
+final count = pages is List ? pages.length : 0;
+final start = offset;
+offset += count;
+final chapterName = _text(chapter['name'] ?? chapter['title']);
+
+chapterTiles.add(
+ListTile(
+title: Text(chapterName.isEmpty ? 'Глава ${i + 1}' : chapterName),
+trailing: const Icon(Icons.chevron_right),
+onTap: count == 0 ? null : () => openReader(start: start),
+),
+);
+}
+
+final related = <Widget>[];
+
+for (final link in readTitleLinks(d, titleId)) {
+final targetId = link['titleId'];
+if (targetId is! String || targetId == titleId) continue;
+
+final targets = d.select(
+'SELECT meta, chapters FROM titles WHERE id = ?',
+[targetId],
+);
+if (targets.isEmpty) continue;
+
+final target = targets.first;
+final targetMeta = jsonDecode(target['meta'] as String) as Map;
+final targetChapters = jsonDecode(target['chapters'] as String) as List;
+
+related.add(
+SizedBox(
+width: 248,
+child: Card(
+clipBehavior: Clip.antiAlias,
+child: InkWell(
+onTap: () => Navigator.of(context).push(
+MaterialPageRoute(
+builder: (_) => _TitleDetailsPage(
+d: d,
+titleId: targetId,
+libraryPath: libraryPath,
+),
+),
+),
+child: Row(
+children: [
+SizedBox(
+width: 72,
+height: double.infinity,
+child: _cover(
+targetChapters,
+pdf: targetMeta['pdfFile'] != null,
+),
+),
+Expanded(
+child: Padding(
+padding: const EdgeInsets.all(10),
+child: Column(
+mainAxisAlignment: MainAxisAlignment.center,
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Text(
+_labels[link['kind']] ?? 'Другое',
+maxLines: 1,
+overflow: TextOverflow.ellipsis,
+style: TextStyle(color: colors.primary),
+),
+const SizedBox(height: 4),
+Text(
+_name(targetMeta),
+maxLines: 2,
+overflow: TextOverflow.ellipsis,
+),
+],
+),
+),
+),
+],
+),
+),
+),
+),
+);
+}
+
+return DefaultTabController(
+length: 2,
+child: Scaffold(
+appBar: AppBar(title: Text(name)),
+body: Column(
+children: [
+SizedBox(
+height: 164,
+child: Stack(
+fit: StackFit.expand,
+children: [
+ColoredBox(
+color: colors.surfaceContainerHighest,
+child: _cover(chapters, pdf: pdfFile != null),
+),
+const ColoredBox(color: Colors.black54),
+Padding(
+padding: const EdgeInsets.all(14),
+child: Row(
+children: [
+ClipRRect(
+borderRadius: BorderRadius.circular(8),
+child: SizedBox(
+width: 88,
+height: double.infinity,
+child: _cover(chapters, pdf: pdfFile != null),
+),
+),
+const SizedBox(width: 14),
+Expanded(
+child: Text(
+name,
+maxLines: 3,
+overflow: TextOverflow.ellipsis,
+style: theme.textTheme.titleLarge?.copyWith(
+color: Colors.white,
+),
+),
+),
+],
+),
+),
+],
+),
+),
+const TabBar(
+tabs: [
+Tab(text: 'О тайтле'),
+Tab(text: 'Главы'),
+],
+),
+Expanded(
+child: TabBarView(
+children: [
+ListView(
+padding: const EdgeInsets.all(16),
+children: [
+if (pdfFile != null || offset > 0)
+Align(
+alignment: Alignment.centerLeft,
+child: FilledButton.icon(
+onPressed: () => openReader(),
+icon: const Icon(Icons.play_arrow),
+label: const Text('Читать'),
+),
+),
+if (genres.isNotEmpty) Text('Жанры: $genres'),
+if (tags.isNotEmpty) Text('Теги: $tags'),
+const SizedBox(height: 20),
+Text('Связанное', style: theme.textTheme.titleLarge),
+const SizedBox(height: 8),
+if (related.isEmpty)
+const Text('Пока нет связанных тайтлов')
+else
+SizedBox(
+height: 108,
+child: ListView(
+scrollDirection: Axis.horizontal,
+children: related,
+),
+),
+],
+),
+if (pdfFile != null)
+ListView(
+children: [
+ListTile(
+leading: const Icon(Icons.picture_as_pdf),
+title: const Text('Открыть PDF'),
+onTap: () => openReader(),
+),
+],
+)
+else if (chapterTiles.isEmpty)
+const Center(child: Text('Глав пока нет'))
+else
+ListView(children: chapterTiles),
+],
+),
+),
+],
+),
+),
 );
 }
 }
