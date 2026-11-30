@@ -1067,6 +1067,34 @@ overflow: TextOverflow.ellipsis,
 ),
 ),
 ),
+IconButton(
+tooltip: 'Удалить связь',
+icon: const Icon(Icons.link_off),
+onPressed: () async {
+final confirmed = await showDialog<bool>(
+context: context,
+builder: (dialogContext) => AlertDialog(
+title: const Text('Удалить связь?'),
+content: const Text('Сам тайтл останется в библиотеке.'),
+actions: [
+TextButton(
+onPressed: () => Navigator.of(dialogContext).pop(false),
+child: const Text('Отмена'),
+),
+TextButton(
+onPressed: () => Navigator.of(dialogContext).pop(true),
+child: const Text('Удалить'),
+),
+],
+),
+);
+
+if (!mounted || confirmed != true) return;
+
+deleteTitleLink(d, titleId, targetId);
+setState(() {});
+},
+),
 ],
 ),
 ),
@@ -1111,6 +1139,65 @@ if (tags.isNotEmpty) Text('Теги: $tags'),
 const SizedBox(height: 20),
 Text('Связанное', style: theme.textTheme.titleLarge),
 const SizedBox(height: 8),
+Align(
+alignment: Alignment.centerLeft,
+child: TextButton.icon(
+onPressed: () async {
+final candidates = d.select(
+'SELECT id, meta FROM titles WHERE id <> ?',
+[titleId],
+).map((row) {
+final meta = jsonDecode(row['meta'] as String) as Map;
+return MapEntry(row['id'] as String, _name(meta));
+}).toList()
+..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
+
+if (candidates.isEmpty) {
+ScaffoldMessenger.of(context).showSnackBar(
+const SnackBar(content: Text('В библиотеке нет других тайтлов')),
+);
+return;
+}
+
+final targetId = await showDialog<String>(
+context: context,
+builder: (dialogContext) => SimpleDialog(
+title: const Text('Выбери связанный тайтл'),
+children: [
+for (final candidate in candidates)
+SimpleDialogOption(
+onPressed: () => Navigator.of(dialogContext).pop(candidate.key),
+child: Text(candidate.value),
+),
+],
+),
+);
+
+if (!mounted || targetId == null) return;
+
+final kind = await showDialog<String>(
+context: context,
+builder: (dialogContext) => SimpleDialog(
+title: const Text('Тип связи с текущим тайтлом'),
+children: [
+for (final entry in _labels.entries)
+SimpleDialogOption(
+onPressed: () => Navigator.of(dialogContext).pop(entry.key),
+child: Text(entry.value),
+),
+],
+),
+);
+
+if (!mounted || kind == null) return;
+
+saveTitleLink(d, titleId, targetId, kind);
+setState(() {});
+},
+icon: const Icon(Icons.add),
+label: const Text('Добавить связь'),
+),
+),
 if (related.isEmpty)
 const Text('Пока нет связанных тайтлов')
 else
