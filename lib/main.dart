@@ -44,6 +44,70 @@ CHECK (source_id <> target_id)
 
 return d;
 }
+void saveTitleLink(
+Database d,
+String sourceId,
+String targetId,
+String kind,
+) {
+if (sourceId == targetId) {
+throw ArgumentError('Нельзя связать тайтл с самим собой');
+}
+
+tx(d, () {
+// Если связь уже была записана в обратном направлении,
+// заменяем её, а не создаём вторую.
+d.execute(
+'DELETE FROM title_links WHERE source_id = ? AND target_id = ?',
+[targetId, sourceId],
+);
+d.execute(
+'''
+INSERT INTO title_links (source_id, target_id, kind)
+VALUES (?, ?, ?)
+ON CONFLICT(source_id, target_id) DO UPDATE SET kind = excluded.kind
+''',
+[sourceId, targetId, kind],
+);
+});
+}
+
+List<Map<String, String>> readTitleLinks(Database d, String titleId) {
+final rows = d.select(
+'''
+SELECT target_id AS title_id, kind
+FROM title_links
+WHERE source_id = ?
+UNION ALL
+SELECT source_id AS title_id,
+CASE kind
+WHEN 'prequel' THEN 'sequel'
+WHEN 'sequel' THEN 'prequel'
+ELSE kind
+END AS kind
+FROM title_links
+WHERE target_id = ?
+ORDER BY title_id
+''',
+[titleId, titleId],
+);
+
+return rows.map((row) => <String, String>{
+'titleId': row['title_id'] as String,
+'kind': row['kind'] as String,
+}).toList();
+}
+
+void deleteTitleLink(Database d, String firstId, String secondId) {
+d.execute(
+'''
+DELETE FROM title_links
+WHERE (source_id = ? AND target_id = ?)
+OR (source_id = ? AND target_id = ?)
+''',
+[firstId, secondId, secondId, firstId],
+);
+}
 String key(List<List<String>> groups)=>sha256.convert(utf8.encode(jsonEncode(groups))).toString();
 String natural(String s)=>s.toLowerCase().replaceAllMapped(RegExp(r'\d+'),(m)=>m[0]!.padLeft(20,'0'));
 void tx(Database d, void Function() action){d.execute('BEGIN');try{action();d.execute('COMMIT');}catch(_){d.execute('ROLLBACK');rethrow;}}
