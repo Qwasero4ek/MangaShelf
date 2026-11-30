@@ -14,10 +14,35 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:pdfx/pdfx.dart' as pdfx;
 
 Database openDb(String path) {
-  final d=sqlite3.open(path);
-  d.execute('''CREATE TABLE IF NOT EXISTS pages(h TEXT PRIMARY KEY, data BLOB NOT NULL, packed INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS titles(id TEXT PRIMARY KEY, meta TEXT NOT NULL, chapters TEXT NOT NULL, pos INTEGER NOT NULL DEFAULT 0);''');
-  return d;
+final d = sqlite3.open(path);
+
+d.execute('''
+CREATE TABLE IF NOT EXISTS pages(
+h TEXT PRIMARY KEY,
+data BLOB NOT NULL,
+packed INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS titles(
+id TEXT PRIMARY KEY,
+meta TEXT NOT NULL,
+chapters TEXT NOT NULL,
+pos INTEGER NOT NULL DEFAULT 0
+);
+''');
+
+d.execute('''
+CREATE TABLE IF NOT EXISTS title_links (
+source_id TEXT NOT NULL,
+target_id TEXT NOT NULL,
+kind TEXT NOT NULL CHECK (
+kind IN ('prequel', 'sequel', 'spin_off', 'alternate', 'other')
+),
+PRIMARY KEY (source_id, target_id),
+CHECK (source_id <> target_id)
+);
+''');
+
+return d;
 }
 String key(List<List<String>> groups)=>sha256.convert(utf8.encode(jsonEncode(groups))).toString();
 String natural(String s)=>s.toLowerCase().replaceAllMapped(RegExp(r'\d+'),(m)=>m[0]!.padLeft(20,'0'));
