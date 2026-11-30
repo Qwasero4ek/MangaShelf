@@ -818,6 +818,13 @@ onSelected: (action) async {
 if (busy) return;
 if (action == 'edit') {
 await edit(id, m);
+} else if (action == 'links') {
+await Navigator.push<void>(
+context,
+MaterialPageRoute<void>(
+builder: (_) => _TitleLinksPage(d: d, titleId: id),
+),
+);
 } else if (action == 'delete') {
 await deleteTitle(
 id,
@@ -827,6 +834,7 @@ m['Название']?.toString() ?? 'Без названия',
 },
 itemBuilder: (_) => const [
 PopupMenuItem(value: 'edit', child: Text('Редактировать')),
+PopupMenuItem(value: 'links', child: Text('Связанные тайтлы')),
 PopupMenuItem(value: 'delete', child: Text('Удалить тайтл')),
 ],
 ),
@@ -837,6 +845,53 @@ PopupMenuItem(value: 'delete', child: Text('Удалить тайтл')),
    }))
   ]));
  }
+}
+class _TitleLinksPage extends StatelessWidget {
+const _TitleLinksPage({
+required this.d,
+required this.titleId,
+});
+
+final Database d;
+final String titleId;
+
+static const _labels = <String, String>{
+'prequel': 'Предыстория',
+'sequel': 'Продолжение',
+'spin_off': 'Спин-офф',
+'alternate': 'Альтернативная история',
+'other': 'Другое',
+};
+
+@override
+Widget build(BuildContext context) {
+final tiles = <Widget>[];
+
+for (final link in readTitleLinks(d, titleId)) {
+final rows = d.select(
+'SELECT meta FROM titles WHERE id = ?',
+[link['titleId']],
+);
+if (rows.isEmpty) continue;
+
+final meta = jsonDecode(rows.first['meta'] as String) as Map;
+final name = meta['Название']?.toString().trim() ?? '';
+
+tiles.add(
+ListTile(
+title: Text(name.isEmpty ? 'Без названия' : name),
+subtitle: Text(_labels[link['kind']] ?? 'Другое'),
+),
+);
+}
+
+return Scaffold(
+appBar: AppBar(title: const Text('Связанные тайтлы')),
+body: tiles.isEmpty
+? const Center(child: Text('Пока нет связанных тайтлов'))
+: ListView(children: tiles),
+);
+}
 }
 class Reader extends StatefulWidget {
 final Database d;
