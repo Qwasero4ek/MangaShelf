@@ -970,7 +970,7 @@ ListTile(
 title: Text(chapterName.isEmpty ? 'Глава ${i + 1}' : chapterName),
 subtitle: count > 0 && savedPos >= start && savedPos < start + count
 ? Text('Страница ${savedPos - start + 1} из $count')
-: null,
+: (count > 0 ? Text('$count стр.') : null),
 selected: count > 0 && savedPos >= start && savedPos < start + count,
 trailing: count > 0 && savedPos >= start && savedPos < start + count
 ? TextButton(
