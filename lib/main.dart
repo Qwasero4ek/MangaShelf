@@ -832,7 +832,7 @@ PopupMenuItem(value: 'delete', child: Text('Удалить тайтл')),
   ]));
  }
 }
-class _TitleDetailsPage extends StatelessWidget {
+class _TitleDetailsPage extends StatefulWidget {
 const _TitleDetailsPage({
 required this.d,
 required this.titleId,
@@ -843,6 +843,14 @@ final Database d;
 final String titleId;
 final String libraryPath;
 
+@override
+State<_TitleDetailsPage> createState() => _TitleDetailsPageState();
+}
+
+class _TitleDetailsPageState extends State<_TitleDetailsPage> {
+Database get d => widget.d;
+String get titleId => widget.titleId;
+String get libraryPath => widget.libraryPath;
 static const _labels = {
 'prequel': 'Предыстория',
 'sequel': 'Продолжение',
@@ -890,7 +898,7 @@ return const Center(child: Icon(Icons.menu_book, size: 36));
 @override
 Widget build(BuildContext context) {
 final rows = d.select(
-'SELECT meta, chapters FROM titles WHERE id = ?',
+'SELECT meta, chapters, pos FROM titles WHERE id = ?',
 [titleId],
 );
 
@@ -941,8 +949,9 @@ start ?? (current.first['pos'] as int),
 ),
 ),
 );
+if (mounted) setState(() {});
 }
-
+final savedPos = row['pos'] as int;
 final chapterTiles = <Widget>[];
 var offset = 0;
 
@@ -959,14 +968,19 @@ final chapterName = _text(chapter['name'] ?? chapter['title']);
 chapterTiles.add(
 ListTile(
 title: Text(chapterName.isEmpty ? 'Глава ${i + 1}' : chapterName),
-trailing: const Icon(Icons.chevron_right),
+selected: count > 0 && savedPos >= start && savedPos < start + count,
+trailing: count > 0 && savedPos >= start && savedPos < start + count
+? TextButton(
+onPressed: () => openReader(),
+child: const Text('Продолжить'),
+)
+: const Icon(Icons.chevron_right),
 onTap: count == 0 ? null : () => openReader(start: start),
 ),
 );
 }
 
 final related = <Widget>[];
-
 for (final link in readTitleLinks(d, titleId)) {
 final targetId = link['titleId'];
 if (targetId is! String || targetId == titleId) continue;
