@@ -145,11 +145,29 @@ stream.close();
 }
 });
 }
-Future<void> runZipImport(String dbPath, String source, bool mode, [bool? nestedAsSeparateTitles]) async {
-await Isolate.run(() => importZip(dbPath, source, mode, nestedAsSeparateTitles));
+Future<void> runZipImport(
+  String dbPath,
+  String source,
+  bool mode, [
+  bool? nestedAsSeparateTitles,
+  String? targetTitleId,
+]) async {
+  await Isolate.run(() => importZip(
+        dbPath,
+        source,
+        targetTitleId == null ? mode : false,
+        targetTitleId == null ? nestedAsSeparateTitles : false,
+        targetTitleId,
+       ));
 }
 
-void importZip(String db, String file, bool split, [bool? nestedAsSeparateTitles]) {
+void importZip(
+  String db,
+  String file,
+  bool split, [
+  bool? nestedAsSeparateTitles,
+  String? targetTitleId,
+]) {
     final nestedTempDirs = <Directory>[];
     final nestedStreams = <InputFileStream>[];
   final stream=InputFileStream(file);
@@ -230,7 +248,34 @@ return p.extension(parts.last).toLowerCase() == '.cbz';
           }
           groups.add(hashes);
         }
-        d.execute('INSERT OR IGNORE INTO titles VALUES (?,?,?,0)',[key(groups),jsonEncode({'Название':title}),jsonEncode([for(var i=0;i<names.length;i++){'name':names[i],'pages':groups[i]}])]);
+        final importedChapters = [
+          for (var i = 0; i < names.length; i++)
+            {'name': names[i], 'pages': groups[i]},
+        ];
+
+        if (targetTitleId == null) {
+          d.execute(
+            'INSERT OR IGNORE INTO titles (id, meta, chapters, pos) VALUES (?, ?, ?, 0)',
+            [key(groups), jsonEncode({'Название': title}), jsonEncode(importedChapters)],
+          );
+        } else {
+          final rows = d.select(
+            'SELECT meta, chapters FROM titles WHERE id = ?',
+            [targetTitleId],
+          );
+          if (rows.isEmpty) {
+            throw StateError('Тайтл не найден');
+          }
+          final meta = jsonDecode(rows.first['meta'] as String) as Map;
+          if (meta['pdfFile'] != null) {
+             throw StateError('К PDF-тайтлу нельзя добавить главы из архива');
+          }
+          final existing = jsonDecode(rows.first['chapters'] as String) as List;
+          d.execute(
+            'UPDATE titles SET chapters = ? WHERE id = ?',
+            [jsonEncode([...existing, ...importedChapters]), targetTitleId],
+          );
+        }
       });
     }
     } finally {
@@ -1250,10 +1295,46 @@ onTap: () => openReader(),
 ),
 ],
 )
-else if (chapterTiles.isEmpty)
-const Center(child: Text('Глав пока нет'))
-else
-ListView(children: chapterTiles),
+                else
+                  ListView(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.add),
+                        title: const Text('Добавить главы'),
+                        onTap: () async {
+                          try {
+                            final result = await FilePicker.platform.pickFiles(
+                              type: FileType.custom,
+                              allowedExtensions: ['zip'],
+                            );
+                            if (!mounted || result == null) return;
+                            final source = result.files.single.path;
+                            if (source == null) {
+                              throw StateError('Не удалось открыть ZIP-файл');
+                            }
+                            await runZipImport(
+                              libraryPath,
+                              source,
+                              false,
+                              false,
+                              titleId,
+                            );
+                            if (!mounted) return;
+                            setState(() {});
+                          } catch (error) {
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              SnackBar(content: Text('Не удалось добавить главы: $error')),
+                            );
+                          }
+                        },
+                      ),
+                      if (chapterTiles.isEmpty)
+                        const Center(child: Text('Глав пока нет'))
+                      else
+                      ...chapterTiles.cast<Widget>(),
+                    ],
+                  ),
 ],
 ),
 ),
