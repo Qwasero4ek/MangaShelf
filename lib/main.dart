@@ -272,10 +272,23 @@ return p.extension(parts.last).toLowerCase() == '.cbz';
              throw StateError('К PDF-тайтлу нельзя добавить главы из архива');
           }
           final existing = jsonDecode(rows.first['chapters'] as String) as List;
-          d.execute(
-            'UPDATE titles SET chapters = ? WHERE id = ?',
-            [jsonEncode([...existing, ...importedChapters]), targetTitleId],
-          );
+      final seen = <String>{
+        for (final chapter in existing) jsonEncode(chapter['pages']),
+      };
+      final newChapters = importedChapters
+           .where((chapter) => seen.add(jsonEncode(chapter['pages'])))
+           .toList();
+
+      if (newChapters.isEmpty) {
+        throw const FormatException(
+          'Эти главы уже есть в тайтле',
+        );
+      }
+
+      d.execute(
+        'UPDATE titles SET chapters = ? WHERE id = ?',
+        [jsonEncode([...existing, ...newChapters]), targetTitleId],
+       );
         }
       });
     }
@@ -1069,6 +1082,55 @@ subtitle: canContinue
 ? Text('Страница ${savedPos - start + 1} из $count')
 : (count > 0 ? Text('$count стр.') : null),
 selected: canContinue,
+leading: IconButton(
+          icon: const Icon(Icons.delete_outline),
+          tooltip: 'Удалить главу',
+          onPressed: () async {
+            final confirmed = await showDialog<bool>(
+              context: context,
+              builder: (dialogContext) => AlertDialog(
+                title: const Text('Удалить главу?'),
+                content: Text(
+                  'Удалить «${chapterName.isEmpty ? 'Глава ${i + 1}' : chapterName}»?',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext, false),
+                    child: const Text('Отмена'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext, true),
+                    child: const Text('Удалить'),
+                  ),
+                ],
+              ),
+            );
+            if (!mounted || confirmed != true) return;
+
+            final remaining = [...chapters]..removeAt(i);
+            var remainingPages = 0;
+            for (final item in remaining) {
+              if (item is! Map) continue;
+              final itemPages = item['pages'];
+              if (itemPages is List) remainingPages += itemPages.length;
+            }
+            var nextPos = savedPos;
+            if (savedPos >= start + count) {
+              nextPos = savedPos - count;
+            } else if (savedPos >= start) {
+              nextPos = start;
+            }
+            nextPos = remainingPages == 0
+                ? 0
+                : nextPos.clamp(0, remainingPages - 1).toInt();
+
+             d.execute(
+              'UPDATE titles SET chapters = ?, pos = ?, started = ? WHERE id = ?',
+              [jsonEncode(remaining), nextPos, remainingPages == 0 ? 0 : (started ? 1 : 0), titleId],
+            );
+            setState(() {});
+           },
+        ),
 trailing: canContinue
 ? TextButton(
 onPressed: () => openReader(),
