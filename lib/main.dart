@@ -809,7 +809,10 @@ child: const Text('Резервная копия'),
 ),
     OutlinedButton(onPressed:busy?null:()=>job(()async{
      final f=await FilePicker.platform.pickFiles();final selected=f?.files.single.path;final refresh=update;
-     if(selected!=null)await Isolate.run(()=>merge(path,selected,refresh));
+     if (selected != null) {
+     final dbPath = path;
+     await Isolate.run(() => merge(dbPath, selected, refresh));
+     }
     }),child:const Text('Объединить')),
    ])),
    Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Название, автор, тег…'),onChanged:(v)=>setState(()=>q=v.toLowerCase().trim()))),
