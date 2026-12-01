@@ -290,6 +290,15 @@ int _bannerMode = 2;
  bool busy=false, split=false, update=false, tags=false;
  String q='';
   String selectedGenre = '';
+  String selectedTag = '';
+
+Set<String> tagsOf(Map meta) {
+return (meta['Теги']?.toString() ?? '')
+.split(RegExp(r'[,;\n]+'))
+.map((value) => value.trim().toLowerCase())
+.where((value) => value.isNotEmpty)
+.toSet();
+}
 
 Set<String> genresOf(Map meta) {
 return (meta['Жанры']?.toString() ?? '')
@@ -489,10 +498,15 @@ final genres = allRows.expand((e) => genresOf(e.m)).toSet().toList()
 ..sort();
 final activeGenre = genres.contains(selectedGenre) ? selectedGenre : '';
 
+final availableTags = allRows.expand((e) => tagsOf(e.m)).toSet().toList()
+..sort();
+final activeTag = availableTags.contains(selectedTag) ? selectedTag : '';
+
 final rows = allRows.where((e) {
 final matchesQuery = e.m.values.join(' ').toLowerCase().contains(q);
 return matchesQuery &&
-(activeGenre.isEmpty || genresOf(e.m).contains(activeGenre));
+(activeGenre.isEmpty || genresOf(e.m).contains(activeGenre)) &&
+(activeTag.isEmpty || tagsOf(e.m).contains(activeTag));
 }).toList();
   final sort=tags?'Теги':'Название'; rows.sort((a,b)=>(a.m[sort]??'').toString().toLowerCase().compareTo((b.m[sort]??'').toString().toLowerCase()));
   final path=widget.path;
@@ -767,6 +781,22 @@ DropdownMenuItem(value: genre, child: Text(genre)),
 ],
 onChanged: (value) {
 if (value != null) setState(() => selectedGenre = value);
+},
+),
+),
+    if (availableTags.isNotEmpty)
+Padding(
+padding: const EdgeInsets.symmetric(horizontal: 12),
+child: DropdownButton<String>(
+isExpanded: true,
+value: activeTag,
+items: [
+const DropdownMenuItem(value: '', child: Text('Все теги')),
+for (final tag in availableTags)
+DropdownMenuItem(value: tag, child: Text(tag)),
+],
+onChanged: (value) {
+if (value != null) setState(() => selectedTag = value);
 },
 ),
 ),
