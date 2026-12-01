@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' hide Row;
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:pdfx/pdfx.dart' as pdfx;
+import 'dart:ui' as ui;
 
 Database openDb(String path) {
 final d = sqlite3.open(path);
@@ -1498,7 +1499,49 @@ return;
 
 save(target);
 }
-  
+  final _pageRatios = <int, double>{};
+final _ratioLoads = <int, Future<double>>{};
+
+Future<double> _loadPageRatio(int n) async {
+final buffer = await ui.ImmutableBuffer.fromUint8List(imageFor(n).bytes);
+try {
+final descriptor = await ui.ImageDescriptor.encoded(buffer);
+try {
+final ratio = descriptor.width / descriptor.height;
+_pageRatios[n] = ratio;
+return ratio;
+} finally {
+descriptor.dispose();
+}
+} finally {
+buffer.dispose();
+}
+}
+
+Widget verticalPage(int n) {
+final ratio = _pageRatios[n];
+if (ratio != null) {
+return AspectRatio(
+aspectRatio: ratio,
+child: page(n, fullWidth: true),
+);
+}
+
+return FutureBuilder<double>(
+future: _ratioLoads.putIfAbsent(n, () => _loadPageRatio(n)),
+builder: (_, snapshot) {
+final ratio = snapshot.data;
+return AspectRatio(
+aspectRatio: ratio ?? 0.7,
+child: snapshot.hasError
+? const Center(child: Text('Страница не открылась'))
+: ratio == null
+? const SizedBox.shrink()
+: page(n, fullWidth: true),
+);
+},
+);
+}
   Widget page(int n, {required bool fullWidth}) {
 const error = Center(child: Text('Страница не открылась'));
 final MemoryImage provider;
@@ -1625,7 +1668,7 @@ itemCount: hashes.length,
 initialScrollIndex: pos,
 itemScrollController: listController,
 itemPositionsListener: positions,
-itemBuilder: (_, i) => page(i, fullWidth: true),
+itemBuilder: (_, i) => verticalPage(i),
 )
 : LayoutBuilder(
 builder: (_, box) => GestureDetector(
