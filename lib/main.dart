@@ -393,7 +393,10 @@ void merge(String db,String from,bool update){
     tx(d,(){
       d.execute('INSERT OR IGNORE INTO pages SELECT h,data,packed FROM incoming.pages');
       if(update)d.execute('UPDATE titles SET meta=(SELECT i.meta FROM incoming.titles i WHERE i.id=titles.id) WHERE id IN (SELECT id FROM incoming.titles)');
-      d.execute('INSERT OR IGNORE INTO titles SELECT id,meta,chapters,pos FROM incoming.titles');
+      d.execute(
+       'INSERT OR IGNORE INTO titles (id, meta, chapters, pos) '
+       'SELECT id, meta, chapters, pos FROM incoming.titles',
+      );
     });
   }finally{d.dispose();}
 }
