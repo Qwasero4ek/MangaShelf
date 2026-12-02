@@ -128,32 +128,32 @@ String key(List<List<String>> groups)=>sha256.convert(utf8.encode(jsonEncode(gro
 String natural(String s)=>s.toLowerCase().replaceAllMapped(RegExp(r'\d+'),(m)=>m[0]!.padLeft(20,'0'));
 void tx(Database d, void Function() action){d.execute('BEGIN');try{action();d.execute('COMMIT');}catch(_){d.execute('ROLLBACK');rethrow;}}
 class _ImportName {
-  const _ImportName(this.title, {this.volume, this.chapter, this.candidate});
+const _ImportName(this.title, {this.volume, this.chapter, this.candidate});
 
-  final String title;
-  final int? volume;
-  final int? chapter;
-  final int? candidate;
+final String title;
+final int? volume;
+final num? chapter;
+final num? candidate;
 }
 
 _ImportName _parseImportName(String fileName) {
   final stem = p.basenameWithoutExtension(fileName).trim();
   final markers = RegExp(
-    r'(?:^|[\s._-]+)(том|vol(?:ume)?|глава|ch(?:apter)?)[\s._-]*(\d+)(?=$|[\s._-])',
-    caseSensitive: false,
-  );
-  int? volume;
-  int? chapter;
+       r'(?:^|[\s._-]+)(том|vol(?:ume)?|глава|ch(?:apter)?)[\s._-]*(\d+(?:[.,]\d+)?)(?=$|[\s._-])',
+       caseSensitive: false,
+       );
+       int? volume;
+       num? chapter;
 
   final withoutMarkers = stem.replaceAllMapped(markers, (match) {
-    final label = match.group(1)!.toLowerCase();
-    final number = int.tryParse(match.group(2)!);
-    if (label == 'том' || label.startsWith('vol')) {
-      volume = number;
-    } else {
-      chapter = number;
-    }
-    return ' ';
+  final label = match.group(1)!.toLowerCase();
+  final rawNumber = match.group(2)!;
+  if (label == 'том' || label.startsWith('vol')) {
+      volume = int.tryParse(rawNumber);
+  } else {
+      chapter = num.tryParse(rawNumber.replaceAll(',', '.'));
+  }
+  return ' ';
   });
   final explicitTitle = withoutMarkers
       .replaceAll(RegExp(r'^[\s._-]+|[\s._-]+$'), '')
@@ -166,18 +166,18 @@ _ImportName _parseImportName(String fileName) {
     );
   }
 
-  final numbers = RegExp(r'\d+').allMatches(stem).toList();
-  if (numbers.length == 1) {
-    final number = numbers.single;
-    final title = '${stem.substring(0, number.start)} '
-        '${stem.substring(number.end)}'
-         .replaceAll(RegExp(r'^[\s._-]+|[\s._-]+$'), '')
-         .replaceAll(RegExp(r'\s+'), ' ');
-    final candidate = int.tryParse(number.group(0)!);
-    if (title.isNotEmpty && candidate != null) {
-      return _ImportName(title, candidate: candidate);
-    }
-  }
+final suffix = RegExp(r'\d+(?:[.,]\d+)?$').firstMatch(stem);
+if (suffix != null) {
+final title = stem
+.substring(0, suffix.start)
+.replaceFirst(RegExp(r'[\s._-]+$'), '')
+.trim();
+final candidate = num.tryParse(suffix.group(0)!.replaceAll(',', '.'));
+
+if (title.isNotEmpty && candidate != null) {
+return _ImportName(title, candidate: candidate);
+}
+}
   return _ImportName(stem);
 }
 
@@ -869,7 +869,7 @@ final selectedFiles = files?.files ?? <PlatformFile>[];
 if (selectedFiles.isEmpty) return;
 
 final parsedNames = <PlatformFile, _ImportName>{};
-final chapterNumbersByTitle = <String, Set<int>>{};
+final chapterNumbersByTitle = <String, Set<num>>{};
 final importedIdsByTitle = <String, String>{};
 
 for (final file in selectedFiles) {
@@ -880,7 +880,7 @@ final chapter = name.chapter ?? name.candidate;
 if (chapter == null || file.path == null) continue;
 
 final titleKey = name.title.toLowerCase();
-(chapterNumbersByTitle[titleKey] ??= <int>{}).add(chapter);
+(chapterNumbersByTitle[titleKey] ??= <num>{}).add(chapter);
 }
 for (final f in selectedFiles) {
 
@@ -978,7 +978,9 @@ mode,
 nestedAsSeparateTitles,
 targetId,
 name.title,
-'Глава $chapter',
+name.volume == null
+? 'Глава $chapter'
+: 'Том ${name.volume} / Глава $chapter',
 );
 if (id != null) {
 importedIdsByTitle[titleKey] = id;
