@@ -139,7 +139,8 @@ if (parts.any((part) =>
 part.isEmpty || part.startsWith('.') || part == '__MACOSX')) {
 return false;
 }
-return p.extension(parts.last).toLowerCase() == '.cbz';
+    final extension = p.extension(parts.last).toLowerCase();
+    return extension == '.cbz' || extension == '.zip';
 }).length;
 } finally {
 stream.close();
@@ -182,7 +183,8 @@ if (parts.any((part) =>
 part.isEmpty || part.startsWith('.') || part == '__MACOSX')) {
 return false;
 }
-return p.extension(parts.last).toLowerCase() == '.cbz';
+final extension = p.extension(parts.last).toLowerCase();
+return extension == '.cbz' || extension == '.zip';
 }).toList();
     final map=<String,Map<String,List<ArchiveFile>>>{};
     for(final e in archive.files){
@@ -707,7 +709,7 @@ if (!mounted) return;
 nestedAsSeparateTitles = await showDialog<bool>(
 context: context,
 builder: (dialogContext) => AlertDialog(
-title: const Text('Как добавить вложенные CBZ?'),
+title: const Text('Как добавить вложенные ZIP / CBZ?'),
 content: Text(f.name),
 actions: [
 TextButton(
