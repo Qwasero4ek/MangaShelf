@@ -1,4 +1,4 @@
-import 'dart:convert';
+ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -260,7 +260,7 @@ return extension == '.cbz' || extension == '.zip';
     }
       for (final cbz in nestedCbz) {
     final cbzName = p.basenameWithoutExtension(cbz.name.replaceAll('\\', '/'));
-    final separate = nestedAsSeparateTitles == true || nestedCbz.length == 1;
+    final separate = nestedAsSeparateTitles ?? (nestedCbz.length == 1);
     final title = importTitle ?? (separate ? cbzName : p.basenameWithoutExtension(file));
     final chapter = importChapter ?? (separate ? 'Глава 1' : cbzName);
 
@@ -286,9 +286,13 @@ return extension == '.cbz' || extension == '.zip';
           s.isEmpty || s.startsWith('.') || s == '__MACOSX')) continue;
 
       final chapters = map.putIfAbsent(title, () => {});
-      chapters.putIfAbsent(chapter, () => []).add(page);
-    }
-  }
+      final pageChapter = importChapter ??
+           (parts.length > 1
+           ? parts.sublist(0, parts.length - 1).join(' / ')
+           : chapter);
+           chapters.putIfAbsent(pageChapter, () => []).add(page);
+      }
+      }
     if(map.isEmpty)throw FormatException('В архиве нет поддерживаемых изображений');
     String? importedTitleId;
     for(final title in map.keys){
@@ -892,7 +896,8 @@ throw StateError('Файл недоступен');
 }
 bool? nestedAsSeparateTitles;
 
-if (extension == '.zip' && await countNestedCbz(source) > 1) {
+if ((extension == '.zip' || extension == '.cbz') &&
+await countNestedCbz(source) > 0) {
 if (!mounted) return;
 
 nestedAsSeparateTitles = await showDialog<bool>(
