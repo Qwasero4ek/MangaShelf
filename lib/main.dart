@@ -127,6 +127,60 @@ OR (source_id = ? AND target_id = ?)
 String key(List<List<String>> groups)=>sha256.convert(utf8.encode(jsonEncode(groups))).toString();
 String natural(String s)=>s.toLowerCase().replaceAllMapped(RegExp(r'\d+'),(m)=>m[0]!.padLeft(20,'0'));
 void tx(Database d, void Function() action){d.execute('BEGIN');try{action();d.execute('COMMIT');}catch(_){d.execute('ROLLBACK');rethrow;}}
+class _ImportName {
+  const _ImportName(this.title, {this.volume, this.chapter, this.candidate});
+
+  final String title;
+  final int? volume;
+  final int? chapter;
+  final int? candidate;
+}
+
+_ImportName _parseImportName(String fileName) {
+  final stem = p.basenameWithoutExtension(fileName).trim();
+  final markers = RegExp(
+    r'(?:^|[\s._-]+)(том|vol(?:ume)?|глава|ch(?:apter)?)[\s._-]*(\d+)(?=$|[\s._-])',
+    caseSensitive: false,
+  );
+  int? volume;
+  int? chapter;
+
+  final withoutMarkers = stem.replaceAllMapped(markers, (match) {
+    final label = match.group(1)!.toLowerCase();
+    final number = int.tryParse(match.group(2)!);
+    if (label == 'том' || label.startsWith('vol')) {
+      volume = number;
+    } else {
+      chapter = number;
+    }
+    return ' ';
+  });
+  final explicitTitle = withoutMarkers
+      replaceAll(RegExp(r'^[\s._-]+|[\s._-]+$'), '')
+      replaceAll(RegExp(r'\s+'), ' ');
+  if (volume != null || chapter != null) {
+    return _ImportName(
+      explicitTitle.isEmpty ? stem : explicitTitle,
+      volume: volume,
+      chapter: chapter,
+    );
+  }
+
+  final numbers = RegExp(r'\d+').allMatches(stem).toList();
+  if (numbers.length == 1) {
+    final number = numbers.single;
+    final title = '${stem.substring(0, number.start)} '
+        '${stem.substring(number.end)}'
+         replaceAll(RegExp(r'^[\s._-]+|[\s._-]+$'), '')
+         replaceAll(RegExp(r'\s+'), ' ');
+    final candidate = int.tryParse(number.group(0)!);
+    if (title.isNotEmpty && candidate != null) {
+      return _ImportName(title, candidate: candidate);
+    }
+  }
+  return _ImportName(stem);
+}
+
 Future<int> countNestedCbz(String source) {
 return Isolate.run(() {
 final stream = InputFileStream(source);
@@ -147,29 +201,37 @@ stream.close();
 }
 });
 }
-Future<void> runZipImport(
-  String dbPath,
-  String source,
-  bool mode, [
-  bool? nestedAsSeparateTitles,
-  String? targetTitleId,
+Future<String?> runZipImport(
+String dbPath,
+String source,
+bool mode, [
+bool? nestedAsSeparateTitles,
+String? targetTitleId,
+String? importTitle,
+String? importChapter,
 ]) async {
-  await Isolate.run(() => importZip(
-        dbPath,
-        source,
-        targetTitleId == null ? mode : false,
-        targetTitleId == null ? nestedAsSeparateTitles : false,
-        targetTitleId,
-       ));
+return Isolate.run(() => importZip(
+dbPath,
+source,
+targetTitleId == null && importTitle == null ? mode : false,
+targetTitleId == null && importTitle == null
+? nestedAsSeparateTitles
+: false,
+targetTitleId,
+importTitle,
+importChapter,
+));
 }
 
-void importZip(
+String? importZip(
   String db,
   String file,
   bool split, [
   bool? nestedAsSeparateTitles,
   String? targetTitleId,
-]) {
+  String? importTitle,
+  String? importChapter,
+  ]) {
     final nestedTempDirs = <Directory>[];
     final nestedStreams = <InputFileStream>[];
   final stream=InputFileStream(file);
@@ -191,16 +253,16 @@ return extension == '.cbz' || extension == '.zip';
       if(!e.isFile || !RegExp(r'\.(jpe?g|png|webp|gif|bmp)$',caseSensitive:false).hasMatch(e.name))continue;
       final parts=e.name.replaceAll('\\','/').split('/');
       if(parts.any((s)=>s.isEmpty||s.startsWith('.')||s=='__MACOSX'))continue;
-      final title=split&&parts.length>1?parts.first:p.basenameWithoutExtension(file);
-      final dirs=parts.sublist(split&&parts.length>1?1:0,parts.length-1);
-      final chapter=dirs.isEmpty?'Глава 1':dirs.join(' / ');
+      final title = importTitle ?? (split && parts.length > 1 ? parts.first : p.basenameWithoutExtension(file));
+      final dirs = parts.sublist(split && parts.length > 1 ? 1 : 0, parts.length - 1);
+      final chapter = importChapter ?? (dirs.isEmpty ? 'Глава 1' : dirs.join(' / '));
       (map.putIfAbsent(title,()=>{}).putIfAbsent(chapter,()=>[])).add(e);
     }
       for (final cbz in nestedCbz) {
     final cbzName = p.basenameWithoutExtension(cbz.name.replaceAll('\\', '/'));
     final separate = nestedAsSeparateTitles == true || nestedCbz.length == 1;
-    final title = separate ? cbzName : p.basenameWithoutExtension(file);
-    final chapter = separate ? 'Глава 1' : cbzName;
+    final title = importTitle ?? (separate ? cbzName : p.basenameWithoutExtension(file));
+    final chapter = importChapter ?? (separate ? 'Глава 1' : cbzName);
 
     final dir = Directory.systemTemp.createTempSync('mangashelf_cbz_');
     nestedTempDirs.add(dir);
@@ -228,6 +290,7 @@ return extension == '.cbz' || extension == '.zip';
     }
   }
     if(map.isEmpty)throw FormatException('В архиве нет поддерживаемых изображений');
+    String? importedTitleId;
     for(final title in map.keys){
       final chapters=map[title]!;
       final names=chapters.keys.toList()..sort((a,b)=>natural(a).compareTo(natural(b)));
@@ -256,11 +319,14 @@ return extension == '.cbz' || extension == '.zip';
             {'name': names[i], 'pages': groups[i]},
         ];
 
-        if (targetTitleId == null) {
-          d.execute(
-            'INSERT OR IGNORE INTO titles (id, meta, chapters, pos) VALUES (?, ?, ?, 0)',
-            [key(groups), jsonEncode({'Название': title}), jsonEncode(importedChapters)],
-          );
+       if (targetTitleId == null) {
+       final id = key(groups);
+            d.execute(
+         'INSERT OR IGNORE INTO titles (id, meta, chapters, pos) VALUES (?, ?, ?, 0)',
+         [id, jsonEncode({'Название': title}), jsonEncode(importedChapters)],
+         );
+       if (map.length == 1) importedTitleId = id;
+
         } else {
           final rows = d.select(
             'SELECT meta, chapters FROM titles WHERE id = ?',
@@ -294,6 +360,7 @@ return extension == '.cbz' || extension == '.zip';
         }
       });
     }
+    return targetTitleId ?? importedTitleId;
     } finally {
     try {
       d.dispose();
@@ -690,7 +757,25 @@ allowedExtensions: Platform.isAndroid ? null : ['zip', 'cbz'],
      final mode=split;
     final failed = <String>[];
 
-for (final f in files?.files ?? <PlatformFile>[]) {
+final selectedFiles = files?.files ?? <PlatformFile>[];
+if (selectedFiles.isEmpty) return;
+
+final parsedNames = <PlatformFile, _ImportName>{};
+final chapterNumbersByTitle = <String, Set<int>>{};
+final importedIdsByTitle = <String, String>{};
+
+for (final file in selectedFiles) {
+final name = _parseImportName(file.name);
+parsedNames[file] = name;
+
+final chapter = name.chapter ?? name.candidate;
+if (chapter == null || file.path == null) continue;
+
+final titleKey = name.title.toLowerCase();
+(chapterNumbersByTitle[titleKey] ??= <int>{}).add(chapter);
+}
+for (final f in selectedFiles) {
+
 try {
 final extension = p.extension(f.name).toLowerCase();
 if (extension != '.zip' && extension != '.cbz') {
@@ -732,7 +817,29 @@ if (!mounted) return;
 if (nestedAsSeparateTitles == null) continue;
 }
 
+final name = parsedNames[f]!;
+final titleKey = name.title.toLowerCase();
+final hasMultipleChapters =
+(chapterNumbersByTitle[titleKey]?.length ?? 0) > 1;
+final chapter =
+name.chapter ?? (hasMultipleChapters ? name.candidate : null);
+
+if (chapter == null) {
 await runZipImport(path, source, mode, nestedAsSeparateTitles);
+} else {
+final id = await runZipImport(
+path,
+source,
+mode,
+nestedAsSeparateTitles,
+importedIdsByTitle[titleKey],
+name.title,
+'Глава $chapter',
+);
+if (id != null) {
+importedIdsByTitle[titleKey] = id;
+}
+}
 } catch (error) {
 failed.add('${f.name}: $error');
 }
