@@ -1320,7 +1320,12 @@ if (mounted) setState(() {});
 }
 final savedPos = row['pos'] as int;
 final started = row['started'] == 1;
-final chapterTiles = <Widget>[];
+final chapterLabel = RegExp(
+r'^(?:Том\s+(\d+)\s*/\s*)?Глава\s+(\d+(?:[.,]\d+)?)$',
+caseSensitive: false,
+);
+final chapterTiles =
+<({int index, int volume, num? chapter, Widget tile})>[];
 var offset = 0;
 
 for (var i = 0; i < chapters.length; i++) {
@@ -1334,8 +1339,17 @@ offset += count;
 final chapterName = _text(chapter['name'] ?? chapter['title']);
 final canContinue =
 started && count > 0 && savedPos >= start && savedPos < start + count;
-chapterTiles.add(
-ListTile(
+final label = chapterLabel.firstMatch(chapterName.trim());
+final volume = int.tryParse(label?.group(1) ?? '') ?? 0;
+final chapterNumber = num.tryParse(
+(label?.group(2) ?? '').replaceAll(',', '.'),
+);
+
+chapterTiles.add((
+index: i,
+volume: volume,
+chapter: chapterNumber,
+tile: ListTile(
 title: Text(chapterName.isEmpty ? 'Глава ${i + 1}' : chapterName),
 subtitle: canContinue
 ? Text('Страница ${savedPos - start + 1} из $count')
@@ -1398,9 +1412,25 @@ child: const Text('Продолжить'),
 : const Icon(Icons.chevron_right),
 onTap: count == 0 ? null : () => openReader(start: start),
 ),
-);
+));
 }
 
+chapterTiles.sort((a, b) {
+final aChapter = a.chapter;
+final bChapter = b.chapter;
+
+if (aChapter == null || bChapter == null) {
+if (aChapter != null) return -1;
+if (bChapter != null) return 1;
+return a.index.compareTo(b.index);
+}
+
+final byVolume = a.volume.compareTo(b.volume);
+if (byVolume != 0) return byVolume;
+
+final byChapter = aChapter.compareTo(bChapter);
+return byChapter != 0 ? byChapter : a.index.compareTo(b.index);
+});
 final currentPage = offset > 0
 ? (savedPos + 1).clamp(1, offset).toInt()
 : 0;
@@ -1657,7 +1687,7 @@ onTap: () => openReader(),
                       if (chapterTiles.isEmpty)
                         const Center(child: Text('Глав пока нет'))
                       else
-                      ...chapterTiles.cast<Widget>(),
+                      ...chapterTiles.map((entry) => entry.tile),
                     ],
                   ),
 ],
