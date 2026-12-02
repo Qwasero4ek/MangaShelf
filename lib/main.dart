@@ -386,19 +386,120 @@ return extension == '.cbz' || extension == '.zip';
     }
   }
 }
-void merge(String db,String from,bool update){
-  final d=openDb(db);
-  try{
-    d.execute('ATTACH DATABASE ? AS incoming',[from]);
-    tx(d,(){
-      d.execute('INSERT OR IGNORE INTO pages SELECT h,data,packed FROM incoming.pages');
-      if(update)d.execute('UPDATE titles SET meta=(SELECT i.meta FROM incoming.titles i WHERE i.id=titles.id) WHERE id IN (SELECT id FROM incoming.titles)');
-      d.execute(
-       'INSERT OR IGNORE INTO titles (id, meta, chapters, pos) '
-       'SELECT id, meta, chapters, pos FROM incoming.titles',
-      );
-    });
-  }finally{d.dispose();}
+String merge(String db, String from, bool update) {
+final d = openDb(db);
+var addedTitles = 0;
+var addedChapters = 0;
+var skippedChapters = 0;
+var skippedTitles = 0;
+
+String titleKey(Map meta) => (meta['Название'] ?? '')
+.toString()
+.trim()
+.replaceAll(RegExp(r'\s+'), ' ')
+.toLowerCase();
+
+List<dynamic> chaptersOf(Object? value) =>
+jsonDecode(value as String) as List<dynamic>;
+
+String chapterKey(dynamic chapter) => jsonEncode(chapter['pages']);
+
+try {
+d.execute('ATTACH DATABASE ? AS incoming', [from]);
+tx(d, () {
+d.execute(
+'INSERT OR IGNORE INTO main.pages (h, data, packed) '
+'SELECT h, data, packed FROM incoming.pages',
+);
+
+for (final row in d.select(
+'SELECT id, meta, chapters, pos FROM incoming.titles ORDER BY id',
+)) {
+final id = row['id'] as String;
+final meta = jsonDecode(row['meta'] as String) as Map;
+final incomingChapters = chaptersOf(row['chapters']);
+
+// PDF не хранится в таблице pages.
+if (meta['pdfFile'] != null) {
+skippedTitles++;
+continue;
+}
+
+final exact = d.select(
+'SELECT id, meta, chapters FROM main.titles WHERE id = ?',
+[id],
+);
+final name = titleKey(meta);
+final matches = exact.isNotEmpty || name.isEmpty
+? exact.toList()
+: d
+.select('SELECT id, meta, chapters FROM main.titles')
+.where((local) {
+final localMeta =
+jsonDecode(local['meta'] as String) as Map;
+return localMeta['pdfFile'] == null &&
+titleKey(localMeta) == name;
+})
+.toList();
+
+if (matches.length > 1) {
+skippedTitles++;
+continue;
+}
+
+if (matches.isEmpty) {
+d.execute(
+'INSERT INTO main.titles (id, meta, chapters, pos, started) '
+'VALUES (?, ?, ?, ?, ?)',
+[
+id,
+row['meta'],
+row['chapters'],
+row['pos'],
+(row['pos'] as int) > 0 ? 1 : 0,
+],
+);
+addedTitles++;
+addedChapters += incomingChapters.length;
+continue;
+}
+
+final local = matches.single;
+final localMeta = jsonDecode(local['meta'] as String) as Map;
+if (localMeta['pdfFile'] != null) {
+skippedTitles++;
+continue;
+}
+
+final existing = chaptersOf(local['chapters']);
+final seen = existing.map(chapterKey).toSet();
+final fresh = incomingChapters
+.where((chapter) => seen.add(chapterKey(chapter)))
+.toList();
+
+addedChapters += fresh.length;
+skippedChapters += incomingChapters.length - fresh.length;
+
+if (fresh.isNotEmpty) {
+d.execute(
+'UPDATE main.titles SET chapters = ? WHERE id = ?',
+[jsonEncode([...existing, ...fresh]), local['id']],
+);
+}
+if (update) {
+d.execute(
+'UPDATE main.titles SET meta = ? WHERE id = ?',
+[row['meta'], local['id']],
+);
+}
+}
+});
+} finally {
+d.dispose();
+}
+
+return 'Добавлено тайтлов: $addedTitles, глав: $addedChapters. '
+'Пропущено тайтлов: $skippedTitles, повторных глав: $skippedChapters.';
 }
 void main() async {
  WidgetsFlutterBinding.ensureInitialized();
@@ -937,7 +1038,11 @@ child: const Text('Резервная копия'),
      final f=await FilePicker.platform.pickFiles();final selected=f?.files.single.path;final refresh=update;
      if (selected != null) {
      final dbPath = path;
-     await Isolate.run(() => merge(dbPath, selected, refresh));
+     final report = await Isolate.run(() => merge(dbPath, selected, refresh));
+     if (!mounted) return;
+       ScaffoldMessenger.of(context).showSnackBar(
+       SnackBar(content: Text(report)),
+     );
      }
     }),child:const Text('Объединить')),
    ])),
