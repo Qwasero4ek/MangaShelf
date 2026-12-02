@@ -925,8 +925,43 @@ final name = parsedNames[f]!;
 final titleKey = name.title.toLowerCase();
 final hasMultipleChapters =
 (chapterNumbersByTitle[titleKey]?.length ?? 0) > 1;
-final chapter =
-name.chapter ?? (hasMultipleChapters ? name.candidate : null);
+
+String normalizeTitle(String value) =>
+value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+String? targetId = importedIdsByTitle[titleKey];
+var chapter = name.chapter ?? (hasMultipleChapters ? name.candidate : null);
+
+if (targetId == null && (chapter != null || name.candidate != null)) {
+final db = openDb(path);
+try {
+final matchingIds = <String>[];
+final wanted = normalizeTitle(name.title);
+
+for (final row in db.select('SELECT id, meta FROM titles')) {
+final meta = jsonDecode(row['meta'] as String) as Map;
+final localName = meta['Название'];
+if (meta['pdfFile'] == null &&
+localName is String &&
+normalizeTitle(localName) == wanted) {
+matchingIds.add(row['id'] as String);
+}
+}
+
+if (matchingIds.length > 1) {
+throw StateError(
+'Найдено несколько тайтлов «${name.title}». '
+'Открой нужную карточку и добавь главу вручную.',
+);
+}
+if (matchingIds.length == 1) {
+targetId = matchingIds.single;
+chapter ??= name.candidate;
+}
+} finally {
+db.dispose();
+}
+}
 
 if (chapter == null) {
 await runZipImport(path, source, mode, nestedAsSeparateTitles);
@@ -936,7 +971,7 @@ path,
 source,
 mode,
 nestedAsSeparateTitles,
-importedIdsByTitle[titleKey],
+targetId,
 name.title,
 'Глава $chapter',
 );
