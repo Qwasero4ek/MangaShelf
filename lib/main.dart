@@ -156,8 +156,8 @@ _ImportName _parseImportName(String fileName) {
     return ' ';
   });
   final explicitTitle = withoutMarkers
-      replaceAll(RegExp(r'^[\s._-]+|[\s._-]+$'), '')
-      replaceAll(RegExp(r'\s+'), ' ');
+      .replaceAll(RegExp(r'^[\s._-]+|[\s._-]+$'), '')
+      .replaceAll(RegExp(r'\s+'), ' ');
   if (volume != null || chapter != null) {
     return _ImportName(
       explicitTitle.isEmpty ? stem : explicitTitle,
@@ -171,8 +171,8 @@ _ImportName _parseImportName(String fileName) {
     final number = numbers.single;
     final title = '${stem.substring(0, number.start)} '
         '${stem.substring(number.end)}'
-         replaceAll(RegExp(r'^[\s._-]+|[\s._-]+$'), '')
-         replaceAll(RegExp(r'\s+'), ' ');
+         .replaceAll(RegExp(r'^[\s._-]+|[\s._-]+$'), '')
+         .replaceAll(RegExp(r'\s+'), ' ');
     final candidate = int.tryParse(number.group(0)!);
     if (title.isNotEmpty && candidate != null) {
       return _ImportName(title, candidate: candidate);
