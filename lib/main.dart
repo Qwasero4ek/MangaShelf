@@ -820,8 +820,9 @@ _folderImportTitle = '';
 
 if (!mounted) return;
 if (failures.isNotEmpty) {
+final prefix = _stopFolderImportRequested ? 'Импорт остановлен. ' : '';
 throw StateError(
-'Импортировано тайтлов: $imported. Ошибок: ${failures.length}.\n'
+'${prefix}Импортировано тайтлов: $imported. Ошибок: ${failures.length}.\n'
 '${failures.join('\n')}',
 );
 }
