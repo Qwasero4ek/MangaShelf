@@ -38,8 +38,11 @@ pending = result
 
 val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
 addCategory(Intent.CATEGORY_OPENABLE)
-type = "application/octet-stream"
-putExtra(Intent.EXTRA_TITLE, "MangaShelf-backup.library")
+type = call.argument<String>("mimeType") ?: "application/octet-stream"
+putExtra(
+Intent.EXTRA_TITLE,
+call.argument<String>("fileName") ?: "MangaShelf-backup.library"
+)
 }
 
 try {
