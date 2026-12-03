@@ -1527,10 +1527,26 @@ failed.isEmpty
     FilterChip(label:const Text('Сортировать по тегам'),selected:tags,onSelected:(v)=>setState(()=>tags=v)),
     FilterChip(label:const Text('Обновлять карточки'),selected:update,onSelected:busy?null:(v)=>setState(()=>update=v)),
 
-     OutlinedButton(
-onPressed: busy
-? null
-: () => job(() async {
+PopupMenuButton<String>(
+enabled: !busy,
+tooltip: 'Резервные копии',
+child: const Padding(
+padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+child: Text('Резервные копии ▾'),
+),
+itemBuilder: (_) => const [
+PopupMenuItem(
+value: 'backup',
+child: Text('Создать резервную копию'),
+),
+PopupMenuItem(
+value: 'merge',
+child: Text('Объединить из файла'),
+),
+],
+onSelected: (action) {
+job(() async {
+if (action == 'backup') {
 if (Platform.isAndroid) {
 final temp = await (await getTemporaryDirectory())
 .createTemp('tdv-backup-');
@@ -1556,20 +1572,23 @@ throw StateError('Выберите другой файл');
 await File(path).copy(target);
 }
 }
-}),
-child: const Text('Резервная копия'),
+} else if (action == 'merge') {
+final f = await FilePicker.platform.pickFiles();
+final selected = f?.files.single.path;
+final refresh = update;
+if (selected != null) {
+final dbPath = path;
+final report =
+await Isolate.run(() => merge(dbPath, selected, refresh));
+if (!mounted) return;
+ScaffoldMessenger.of(context).showSnackBar(
+SnackBar(content: Text(report)),
+);
+}
+}
+});
+},
 ),
-    OutlinedButton(onPressed:busy?null:()=>job(()async{
-     final f=await FilePicker.platform.pickFiles();final selected=f?.files.single.path;final refresh=update;
-     if (selected != null) {
-     final dbPath = path;
-     final report = await Isolate.run(() => merge(dbPath, selected, refresh));
-     if (!mounted) return;
-       ScaffoldMessenger.of(context).showSnackBar(
-       SnackBar(content: Text(report)),
-     );
-     }
-    }),child:const Text('Объединить')),
    ])),
    Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Название, автор, тег…'),onChanged:(v)=>setState(()=>q=v.toLowerCase().trim()))),
    if (genres.isNotEmpty)
