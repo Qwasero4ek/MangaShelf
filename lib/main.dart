@@ -759,6 +759,7 @@ await importPdfChapters(item.title, item.tag, pdfs);
 }
 imported++;
 } catch (error) {
+if (identical(error, _folderImportCancelled)) break;
 failures.add('${item.title}: $error');
 }
 
@@ -797,11 +798,17 @@ int _folderImportTotal = 0;
 int _folderImportDone = 0;
 String _folderImportTitle = '';
 bool _stopFolderImportRequested = false;
+final Object _folderImportCancelled = Object();
 int _folderFilesTotal = 0;
 int _folderFilesDone = 0;
 int _folderBytesTotal = 0;
 int _folderBytesDone = 0;
 bool _folderSizeIncomplete = false;
+void _checkFolderImportCancelled() {
+if (_stopFolderImportRequested) {
+throw _folderImportCancelled;
+}
+}
 
 void _recordFolderFile(int bytes) {
 if (!mounted || _folderImportTotal == 0) return;
@@ -820,6 +827,7 @@ final insertedHashes = <String>[];
 
 try {
 for (final file in files) {
+ _checkFolderImportCancelled();
 if (await file.length() > 64 * 1024 * 1024) {
 throw FormatException(
 'Страница больше 64 МиБ: ${p.basename(file.path)}',
@@ -827,6 +835,7 @@ throw FormatException(
 }
 
 final bytes = await file.readAsBytes();
+ _checkFolderImportCancelled();
 final hash = sha256.convert(bytes).toString();
 hashes.add(hash);
 
@@ -840,6 +849,7 @@ insertedHashes.add(hash);
 _recordFolderFile(bytes.length);
 }
 
+_checkFolderImportCancelled();
 final id = 'images-${DateTime.now().microsecondsSinceEpoch}';
 d.execute(
 'INSERT INTO titles (id, meta, chapters, pos) VALUES (?, ?, ?, 0)',
@@ -880,21 +890,25 @@ final chapterNames = <String, String>{};
 
 try {
 for (var i = 0; i < files.length; i++) {
+ _checkFolderImportCancelled();
 final source = files[i];
 final name = '$id-${i + 1}.pdf';
 final target = File(p.join(dir.path, name));
 
 targets.add(target);
 await source.copy(target.path);
+ _checkFolderImportCancelled();
 
 final document = await pdfx.PdfDocument.openFile(target.path);
 await document.close();
+ _checkFolderImportCancelled();
 
 names.add(name);
 chapterNames[name] = p.basenameWithoutExtension(source.path);
 _recordFolderFile(await target.length());
 }
 
+_checkFolderImportCancelled();
 d.execute(
 'INSERT INTO titles (id, meta, chapters, pos) VALUES (?, ?, ?, ?)',
 [
@@ -1536,8 +1550,8 @@ onPressed: _stopFolderImportRequested
 : () => setState(() => _stopFolderImportRequested = true),
 child: Text(
 _stopFolderImportRequested
-? 'Остановка после текущего тайтла…'
-: 'Остановить после текущего тайтла',
+? 'Отмена импорта…'
+: 'Отменить импорт',
 ),
 ),
 Text('Файлов обработано: $_folderFilesDone из $_folderFilesTotal'),
