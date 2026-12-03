@@ -690,10 +690,37 @@ return (imagesByFolder[item.path]?.isNotEmpty ?? false) ||
 (pdfsByFolder[item.path]?.isNotEmpty ?? false);
 }).toList();
 
+var filesTotal = 0;
+var bytesTotal = 0;
+var sizeIncomplete = false;
+
+for (final item in ready) {
+final images = imagesByFolder[item.path] ?? const <File>[];
+final files = images.isNotEmpty
+? images
+: (pdfsByFolder[item.path] ?? const <File>[]);
+
+filesTotal += files.length;
+for (final file in files) {
+try {
+bytesTotal += await file.length();
+} on FileSystemException {
+sizeIncomplete = true;
+}
+if (!mounted) return;
+}
+}
+
+if (!mounted) return;
 setState(() {
 _folderImportTotal = ready.length;
 _folderImportDone = 0;
 _folderImportTitle = '';
+_folderFilesTotal = filesTotal;
+_folderFilesDone = 0;
+_folderBytesTotal = bytesTotal;
+_folderBytesDone = 0;
+_folderSizeIncomplete = sizeIncomplete;
 });
 
 try {
@@ -743,6 +770,19 @@ SnackBar(content: Text('Импортировано тайтлов: $imported')),
 int _folderImportTotal = 0;
 int _folderImportDone = 0;
 String _folderImportTitle = '';
+int _folderFilesTotal = 0;
+int _folderFilesDone = 0;
+int _folderBytesTotal = 0;
+int _folderBytesDone = 0;
+bool _folderSizeIncomplete = false;
+
+void _recordFolderFile(int bytes) {
+if (!mounted || _folderImportTotal == 0) return;
+setState(() {
+_folderFilesDone++;
+_folderBytesDone += bytes;
+});
+}
 Future<void> importImageFolder(
 String title,
 String? tag,
@@ -770,6 +810,7 @@ d.execute(
 );
 insertedHashes.add(hash);
 }
+_recordFolderFile(bytes.length);
 }
 
 final id = 'images-${DateTime.now().microsecondsSinceEpoch}';
@@ -824,6 +865,7 @@ await document.close();
 
 names.add(name);
 chapterNames[name] = p.basenameWithoutExtension(source.path);
+_recordFolderFile(await target.length());
 }
 
 d.execute(
@@ -1461,6 +1503,13 @@ child: Column(
 crossAxisAlignment: CrossAxisAlignment.start,
 children: [
 Text(_folderImportTitle),
+Text('Файлов обработано: $_folderFilesDone из $_folderFilesTotal'),
+Text(
+'Объём обработанных файлов: '
+'${(_folderBytesDone / (1024 * 1024)).toStringAsFixed(1)} из '
+'${(_folderBytesTotal / (1024 * 1024)).toStringAsFixed(1)} МиБ'
+'${_folderSizeIncomplete ? ' (общий объём неполный)' : ''}',
+),
 const SizedBox(height: 8),
 LinearProgressIndicator(
 value: _folderImportDone / _folderImportTotal,
