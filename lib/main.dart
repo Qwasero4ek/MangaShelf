@@ -865,9 +865,9 @@ String? tag,
 List<File> files,
 ) async {
 final hashes = <String>[];
-final insertedHashes = <String>[];
-
+final importDb = sqlite3.open(widget.path);
 try {
+importDb.execute('BEGIN');
 for (final file in files) {
  _checkFolderImportCancelled();
 if (await file.length() > 64 * 1024 * 1024) {
@@ -881,19 +881,18 @@ final bytes = await file.readAsBytes();
 final hash = sha256.convert(bytes).toString();
 hashes.add(hash);
 
-if (d.select('SELECT 1 FROM pages WHERE h = ?', [hash]).isEmpty) {
-d.execute(
+if (importDb.select('SELECT 1 FROM pages WHERE h = ?', [hash]).isEmpty) {
+importDb.execute(
 'INSERT INTO pages (h, data, packed) VALUES (?, ?, 0)',
 [hash, bytes],
 );
-insertedHashes.add(hash);
 }
 _recordFolderFile(bytes.length);
 }
 
 _checkFolderImportCancelled();
 final id = 'images-${DateTime.now().microsecondsSinceEpoch}';
-d.execute(
+importDb.execute(
 'INSERT INTO titles (id, meta, chapters, pos) VALUES (?, ?, ?, 0)',
 [
 id,
@@ -906,13 +905,9 @@ jsonEncode([
 ]),
 ],
 );
-} catch (_) {
-tx(d, () {
-for (final hash in insertedHashes) {
-d.execute('DELETE FROM pages WHERE h = ?', [hash]);
-}
-});
-rethrow;
+importDb.execute('COMMIT');
+} finally {
+importDb.dispose();
 }
 }
 Future<void> importPdfChapters(
