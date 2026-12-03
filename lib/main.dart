@@ -1072,6 +1072,15 @@ for (final chapter in jsonDecode(chaptersJson) as List)
 for (final hash in chapter['pages'] as List) hash as String,
 };
 
+File? pendingMarker;
+if (pdfNames.isNotEmpty && RegExp(r'^pdf-[0-9]+$').hasMatch(id)) {
+final pdfDir = Directory(p.join(p.dirname(widget.path), 'pdf'));
+if (await pdfDir.exists()) {
+final marker = File(p.join(pdfDir.path, '$id.pending'));
+await marker.writeAsString(id, flush: true);
+pendingMarker = marker;
+}
+}
 tx(d, () {
 final selected = d.select(
 'SELECT chapters FROM titles WHERE id=?',
@@ -1099,6 +1108,13 @@ for (final name in pdfNames) {
 if (!ownedName.hasMatch(name) || p.basename(name) != name) continue;
 final copy = File(p.join(p.dirname(widget.path), 'pdf', name));
 if (await copy.exists()) await copy.delete();
+}
+}
+if (pendingMarker != null) {
+try {
+await pendingMarker.delete();
+} on FileSystemException {
+// Маркер будет обработан при следующем запуске.
 }
 }
 });
