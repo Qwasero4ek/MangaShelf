@@ -542,6 +542,128 @@ db.dispose();
 }
 }
 
+class _RestoreZipOutput extends OutputFileStream {
+_RestoreZipOutput(String path, this.maxBytes)
+: super.withFileHandle(
+FileHandle(path, openMode: AbstractFileOpenMode.write),
+);
+
+final int maxBytes;
+
+void _check(int count) {
+if (count < 0 || count > maxBytes - length) {
+throw const FormatException('Файл распаковывается сверх размера, указанного в ZIP');
+}
+}
+
+@override
+void writeByte(int value) {
+_check(1);
+super.writeByte(value);
+}
+
+@override
+void writeBytes(List bytes, [int? len]) {
+_check(len ?? bytes.length);
+super.writeBytes(bytes, len);
+}
+
+@override
+void writeInputStream(InputStreamBase stream) {
+_check(stream.length);
+super.writeInputStream(stream);
+}
+}
+// При успехе вызывающий код получает временную папку и отвечает за её удаление.
+Future<Directory> stageZipRestore(String zipPath) async {
+final temp = await (await getTemporaryDirectory())
+.createTemp('tdv-restore-');
+
+try {
+final input = InputFileStream(zipPath);
+try {
+final archive = ZipDecoder().decodeBuffer(input);
+final seen = <String>{};
+var hasDatabase = false;
+
+const maxEntries = 10000;
+if (archive.files.length > maxEntries) {
+throw const FormatException('В ZIP-копии слишком много записей');
+}
+for (final entry in archive.files) {
+final name = entry.name.endsWith('/')
+? entry.name.substring(0, entry.name.length - 1)
+: entry.name;
+final parts = name.split('/');
+
+if (entry.isSymbolicLink ||
+name.contains('\\') ||
+name.contains(':') ||
+name.contains('\u0000') ||
+parts.any((part) => part.isEmpty || part == '.' || part == '..')) {
+throw const FormatException('Недопустимый путь в ZIP-копии');
+}
+
+final isDatabase = name == 'MangaShelf.library' && entry.isFile;
+final isPdfTree = parts.first == 'pdf' &&
+(!entry.isFile || parts.length > 1);
+if ((!isDatabase && !isPdfTree) || !seen.add(name)) {
+throw FormatException('Лишняя или повторная запись в ZIP: $name');
+}
+
+final target = p.joinAll([temp.path, ...parts]);
+if (!entry.isFile) {
+await Directory(target).create(recursive: true);
+continue;
+}
+
+await File(target).parent.create(recursive: true);
+final output = _RestoreZipOutput(target, entry.size);
+try {
+entry.writeContent(output);
+if (output.length != entry.size) {
+throw FormatException('Размер файла не совпадает с указанным в ZIP: $name');
+}
+} finally {
+await output.close();
+}
+if (isDatabase) hasDatabase = true;
+}
+
+if (!hasDatabase) {
+throw const FormatException('В ZIP нет файла MangaShelf.library');
+}
+} finally {
+input.close();
+}
+
+final db = sqlite3.open(
+p.join(temp.path, 'MangaShelf.library'),
+mode: OpenMode.readOnly,
+);
+try {
+final check = db.select('PRAGMA quick_check');
+if (check.length != 1 || check.single['quick_check'] != 'ok') {
+throw const FormatException('База из ZIP не прошла проверку SQLite');
+}
+
+final tables = db.select(
+"SELECT name FROM sqlite_master WHERE type = 'table' "
+"AND name IN ('pages', 'titles', 'title_links')",
+);
+if (tables.length != 3) {
+throw const FormatException('В базе из ZIP нет таблиц библиотеки');
+}
+} finally {
+db.dispose();
+}
+
+return temp;
+} catch (_) {
+await temp.delete(recursive: true);
+rethrow;
+}
+}
 void main() async {
  WidgetsFlutterBinding.ensureInitialized();
  final exe=File(Platform.resolvedExecutable).parent;
