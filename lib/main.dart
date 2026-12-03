@@ -505,12 +505,54 @@ d.dispose();
 return 'Добавлено тайтлов: $addedTitles, глав: $addedChapters. '
 'Пропущено тайтлов: $skippedTitles, повторных глав: $skippedChapters.';
 }
+Future<void> recoverPendingPdfImports(String dbPath) async {
+final dir = Directory(p.join(p.dirname(dbPath), 'pdf'));
+if (!await dir.exists()) return;
+
+final entries = await dir.list(followLinks: false).toList();
+final markerName = RegExp(r'^(pdf-[0-9]+)\.pending$');
+final db = openDb(dbPath);
+
+try {
+for (final entry in entries) {
+if (entry is! File) continue;
+final match = markerName.firstMatch(p.basename(entry.path));
+if (match == null) continue;
+
+final id = match.group(1)!;
+final saved = db.select('SELECT 1 FROM titles WHERE id = ?', [id]);
+try {
+if (saved.isEmpty) {
+final copyName = RegExp(
+'^${RegExp.escape(id)}-[1-9][0-9]*\\.pdf\$',
+);
+for (final copy in entries) {
+if (copy is File && copyName.hasMatch(p.basename(copy.path))) {
+await copy.delete();
+}
+}
+}
+await entry.delete();
+} on FileSystemException {
+// Не удаляем маркер, если очистка копий не завершилась.
+}
+}
+} finally {
+db.dispose();
+}
+}
+
 void main() async {
  WidgetsFlutterBinding.ensureInitialized();
  final exe=File(Platform.resolvedExecutable).parent;
  final dir=Platform.isWindows&&File(p.join(exe.path,'portable.flag')).existsSync()?exe:await getApplicationSupportDirectory();
  await dir.create(recursive:true);
  final path=p.join(dir.path,'MangaShelf.library');
+ try {
+ await recoverPendingPdfImports(path);
+ } catch (error) {
+ debugPrint('Не удалось завершить очистку после импорта PDF: $error');
+ }
  runApp(MaterialApp(debugShowCheckedModeBanner:false,theme:ThemeData.dark(useMaterial3:true).copyWith(colorScheme:ColorScheme.fromSeed(seedColor:Colors.deepOrange,brightness:Brightness.dark)),home:Shelf(path)));
 }
 Uint8List pixels(Database d,String hash){
@@ -884,6 +926,17 @@ final dir = Directory(p.join(p.dirname(widget.path), 'pdf'));
 await dir.create(recursive: true);
 
 final id = 'pdf-${DateTime.now().microsecondsSinceEpoch}';
+final pendingMarker = File(p.join(dir.path, '$id.pending'));
+await pendingMarker.writeAsString(id, flush: true);
+
+Future<void> clearPendingMarker() async {
+try {
+await pendingMarker.delete();
+} on FileSystemException {
+// Если удалить маркер не удалось, его обработаем при следующем запуске.
+}
+}
+
 final names = <String>[];
 final targets = <File>[];
 final chapterNames = <String, String>{};
@@ -928,8 +981,10 @@ if (tag != null && tag.isNotEmpty) 'Теги': tag,
 for (final target in targets) {
 if (await target.exists()) await target.delete();
 }
+await clearPendingMarker();
 rethrow;
 }
+await clearPendingMarker();
 }
 Future<void> importPdf(PlatformFile file) async {
 if (p.extension(file.name).toLowerCase() != '.pdf') {
