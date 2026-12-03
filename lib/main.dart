@@ -564,7 +564,7 @@ dialogTitle: 'Выберите корневую папку библиотеки'
 if (rootPath == null || !mounted) return;
 
 setState(() {
-_archiveImportStatus = 'Сканирование папки…';
+_archiveImportStatus = 'Поиск папок с тайтлами…';
 });
 
 const pageExtensions = {
@@ -614,6 +614,12 @@ final imagesByFolder = <String, List<File>>{};
 int compareFiles(File a, File b) =>
 natural(p.basename(a.path)).compareTo(natural(p.basename(b.path)));
 
+var scannedFolders = 0;
+var foundFiles = 0;
+setState(() {
+_archiveImportStatus =
+'Найдено папок: ${candidates.length}. Поиск изображений и PDF…';
+});
 for (final item in candidates) {
 final pdfs = <File>[];
 final images = <File>[];
@@ -634,6 +640,15 @@ pdfs.sort(compareFiles);
 images.sort(compareFiles);
 pdfsByFolder[item.path] = pdfs;
 imagesByFolder[item.path] = images;
+
+scannedFolders++;
+foundFiles += pdfs.length + images.length;
+if (!mounted) return;
+setState(() {
+_archiveImportStatus =
+'Сканирование: папок проверено $scannedFolders из ${candidates.length}'
+' · файлов найдено $foundFiles';
+});
 }
 if (!mounted) return;
 final shouldImport = await showDialog<bool>(
@@ -690,6 +705,9 @@ return (imagesByFolder[item.path]?.isNotEmpty ?? false) ||
 (pdfsByFolder[item.path]?.isNotEmpty ?? false);
 }).toList();
 
+setState(() {
+_archiveImportStatus = 'Подсчёт файлов и объёма перед импортом…';
+});
 var filesTotal = 0;
 var bytesTotal = 0;
 var sizeIncomplete = false;
