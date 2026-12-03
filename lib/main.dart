@@ -750,7 +750,7 @@ if (await target.exists()) await target.delete();
 }
 rethrow;
 }
-}=
+}
 Future<void> importPdf(PlatformFile file) async {
 if (p.extension(file.name).toLowerCase() != '.pdf') {
 throw const FormatException('Выберите файл PDF');
