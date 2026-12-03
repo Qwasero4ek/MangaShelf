@@ -1424,10 +1424,37 @@ final colors = theme.colorScheme;
 
 Future<void> openReader({int? start}) async {
 if (pdfFile != null) {
+final storedFiles = meta['pdfFiles'];
+final files = storedFiles is List
+? storedFiles.whereType<String>().where((file) => file.isNotEmpty).toList()
+: <String>[];
+
+if (files.isEmpty) files.add(pdfFile);
+
+String? selectedFile = files.first;
+if (files.length > 1) {
+selectedFile = await showDialog<String>(
+context: context,
+builder: (dialogContext) => SimpleDialog(
+title: const Text('Выбери PDF-главу'),
+children: [
+for (final file in files)
+SimpleDialogOption(
+onPressed: () => Navigator.of(dialogContext).pop(file),
+child: Text(p.basenameWithoutExtension(file)),
+),
+],
+),
+);
+}
+
+if (!context.mounted || selectedFile == null) return;
+final fileToOpen = selectedFile;
+
 await Navigator.of(context).push(
 MaterialPageRoute(
 builder: (_) => _PdfReader(
-path: p.join(p.dirname(libraryPath), 'pdf', pdfFile),
+path: p.join(p.dirname(libraryPath), 'pdf', fileToOpen),
 title: name,
 ),
 ),
