@@ -557,6 +557,83 @@ return (meta['Жанры']?.toString() ?? '')
    }
   }
  }
+ Future<void> previewFolderImport() async {
+final rootPath = await FilePicker.platform.getDirectoryPath(
+dialogTitle: 'Выберите корневую папку библиотеки',
+);
+if (rootPath == null || !mounted) return;
+
+setState(() {
+_archiveImportStatus = 'Сканирование папки…';
+});
+
+const pageExtensions = {'.jpg', '.jpeg', '.png', '.webp', '.gif'};
+final candidates = <({String path, String title, String? tag})>[];
+
+Future<bool> hasDirectPages(Directory directory) async {
+await for (final entry in directory.list(followLinks: false)) {
+if (entry is File &&
+pageExtensions.contains(p.extension(entry.path).toLowerCase())) {
+return true;
+}
+}
+return false;
+}
+
+await for (final folder in Directory(rootPath).list(followLinks: false)) {
+if (!mounted) return;
+if (folder is! Directory) continue;
+
+final name = p.basename(folder.path);
+if (await hasDirectPages(folder)) {
+candidates.add((path: folder.path, title: name, tag: null));
+continue;
+}
+
+await for (final child in folder.list(followLinks: false)) {
+if (!mounted) return;
+if (child is Directory && await hasDirectPages(child)) {
+candidates.add((
+path: child.path,
+title: p.basename(child.path),
+tag: name,
+));
+}
+}
+}
+
+if (!mounted) return;
+candidates.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+
+await showDialog<void>(
+context: context,
+builder: (dialogContext) => AlertDialog(
+title: Text('Найдено тайтлов: ${candidates.length}'),
+content: SizedBox(
+width: 420,
+height: 320,
+child: candidates.isEmpty
+? const Text('Не найдены папки с изображениями страниц.')
+: ListView.builder(
+itemCount: candidates.length,
+itemBuilder: (_, index) {
+final item = candidates[index];
+return ListTile(
+title: Text(item.title),
+subtitle: Text(item.tag ?? 'Без тега'),
+);
+},
+),
+),
+actions: [
+TextButton(
+onPressed: () => Navigator.of(dialogContext).pop(),
+child: const Text('Закрыть'),
+),
+],
+),
+);
+}
 Future<void> importPdf(PlatformFile file) async {
 if (p.extension(file.name).toLowerCase() != '.pdf') {
 throw const FormatException('Выберите файл PDF');
@@ -864,6 +941,11 @@ onPressed: () => setState(() => _bannerMode = 0),
 ),
 ),
    Padding(padding:const EdgeInsets.all(12),child:Wrap(spacing:8,runSpacing:6,children:[
+    FilledButton.icon(
+    icon: const Icon(Icons.folder_open),
+    label: const Text('Папка'),
+    onPressed: busy ? null : () => job(previewFolderImport),
+    ),
     FilledButton.icon(icon:const Icon(Icons.add),label:const Text('ZIP / CBZ'),onPressed:busy?null:()=>job(()async{
 final files = await FilePicker.platform.pickFiles(
 allowMultiple: true,
