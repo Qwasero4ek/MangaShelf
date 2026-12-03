@@ -1056,27 +1056,15 @@ child: const Text('Удалить'),
 if (!mounted || confirmed != true || busy) return;
 
 await job(() async {
+final pdfNames = <String>{};
 final rows = d.select('SELECT meta FROM titles WHERE id = ?', [id]);
 if (rows.isNotEmpty) {
 final meta = jsonDecode(rows.first['meta'] as String);
 final pdfFile = meta['pdfFile'];
-
-// Удаляем только копии PDF, принадлежащие этому тайтлу.
 final storedFiles = meta['pdfFiles'];
-final pdfNames = <String>{
-if (pdfFile is String) pdfFile,
-if (storedFiles is List) ...storedFiles.whereType<String>(),
-};
-
-final ownedName = RegExp(
-'^${RegExp.escape(id)}(?:-[0-9]+)?\\.pdf\$',
-);
-if (id.startsWith('pdf-')) {
-for (final name in pdfNames) {
-if (!ownedName.hasMatch(name) || p.basename(name) != name) continue;
-final copy = File(p.join(p.dirname(widget.path), 'pdf', name));
-if (await copy.exists()) await copy.delete();
-}
+if (pdfFile is String) pdfNames.add(pdfFile);
+if (storedFiles is List) {
+pdfNames.addAll(storedFiles.whereType<String>());
 }
 }
   Set<String> pageHashes(String chaptersJson) => {
@@ -1103,6 +1091,16 @@ for (final hash in unused) {
 d.execute('DELETE FROM pages WHERE h=?', [hash]);
 }
 });
+final ownedName = RegExp(
+'^${RegExp.escape(id)}(?:-[0-9]+)?\\.pdf\$',
+);
+if (id.startsWith('pdf-')) {
+for (final name in pdfNames) {
+if (!ownedName.hasMatch(name) || p.basename(name) != name) continue;
+final copy = File(p.join(p.dirname(widget.path), 'pdf', name));
+if (await copy.exists()) await copy.delete();
+}
+}
 });
 }
 Future<void> edit(String id, Map<String, dynamic> meta) async {
