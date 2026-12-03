@@ -607,26 +607,34 @@ tag: name,
 
 if (!mounted) return;
 candidates.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+const imageExtensions = {'.jpg', '.jpeg', '.png', '.webp', '.gif'};
 final pdfsByFolder = <String, List<File>>{};
+final imagesByFolder = <String, List<File>>{};
+
+int compareFiles(File a, File b) =>
+natural(p.basename(a.path)).compareTo(natural(p.basename(b.path)));
 
 for (final item in candidates) {
-final files = <File>[];
+final pdfs = <File>[];
+final images = <File>[];
 
 await for (final entry in Directory(item.path).list(followLinks: false)) {
 if (!mounted) return;
-if (entry is File && p.extension(entry.path).toLowerCase() == '.pdf') {
-files.add(entry);
+if (entry is! File) continue;
+
+final extension = p.extension(entry.path).toLowerCase();
+if (extension == '.pdf') {
+pdfs.add(entry);
+} else if (imageExtensions.contains(extension)) {
+images.add(entry);
 }
 }
 
-files.sort(
-(a, b) => natural(p.basename(a.path)).compareTo(
-natural(p.basename(b.path)),
-),
-);
-pdfsByFolder[item.path] = files;
+pdfs.sort(compareFiles);
+images.sort(compareFiles);
+pdfsByFolder[item.path] = pdfs;
+imagesByFolder[item.path] = images;
 }
-
 if (!mounted) return;
 final shouldImport = await showDialog<bool>(
 context: context,
@@ -642,12 +650,16 @@ itemCount: candidates.length,
 itemBuilder: (_, index) {
 final item = candidates[index];
 final pdfCount = pdfsByFolder[item.path]?.length ?? 0;
+final imageCount = imagesByFolder[item.path]?.length ?? 0;
 
 return ListTile(
 title: Text(item.title),
 subtitle: Text(
 '${item.tag ?? 'Без тега'}'
-'${pdfCount > 0 ? ' · PDF-глав: $pdfCount' : ''}',
+'${imageCount > 0 ? ' · Страниц: $imageCount' : ''}'
+'${pdfCount > 0 && imageCount == 0 ? ' · PDF-глав: $pdfCount' : ''}'
+'${pdfCount > 0 && imageCount > 0 ? ' · PDF будут пропущены' : ''}'
+'${pdfCount == 0 && imageCount == 0 ? ' · Нет PDF или изображений' : ''}',
 ),
 );
 },
@@ -659,10 +671,11 @@ onPressed: () => Navigator.of(dialogContext).pop(false),
 child: const Text('Закрыть'),
 ),
 FilledButton(
-onPressed: pdfsByFolder.values.any((files) => files.isNotEmpty)
+onPressed: pdfsByFolder.values.any((files) => files.isNotEmpty) ||
+imagesByFolder.values.any((files) => files.isNotEmpty)
 ? () => Navigator.of(dialogContext).pop(true)
 : null,
-child: const Text('Импортировать PDF'),
+child: const Text('Импортировать'),
 ),
 ],
 ),
@@ -675,11 +688,16 @@ var imported = 0;
 
 for (final item in candidates) {
 if (!mounted) return;
-final files = pdfsByFolder[item.path];
-if (files == null || files.isEmpty) continue;
+final images = imagesByFolder[item.path] ?? const <File>[];
+final pdfs = pdfsByFolder[item.path] ?? const <File>[];
+if (images.isEmpty && pdfs.isEmpty) continue;
 
 try {
-await importPdfChapters(item.title, item.tag, files);
+if (images.isNotEmpty) {
+await importImageFolder(item.title, item.tag, images);
+} else {
+await importPdfChapters(item.title, item.tag, pdfs);
+}
 imported++;
 } catch (error) {
 failures.add('${item.title}: $error');
@@ -695,8 +713,60 @@ throw StateError(
 }
 
 ScaffoldMessenger.of(context).showSnackBar(
-SnackBar(content: Text('Импортировано PDF-тайтлов: $imported')),
+SnackBar(content: Text('Импортировано тайтлов: $imported')),
 );
+}
+Future<void> importImageFolder(
+String title,
+String? tag,
+List<File> files,
+) async {
+final hashes = <String>[];
+final insertedHashes = <String>[];
+
+try {
+for (final file in files) {
+if (await file.length() > 64 * 1024 * 1024) {
+throw FormatException(
+'Страница больше 64 МиБ: ${p.basename(file.path)}',
+);
+}
+
+final bytes = await file.readAsBytes();
+final hash = sha256.convert(bytes).toString();
+hashes.add(hash);
+
+if (d.select('SELECT 1 FROM pages WHERE h = ?', [hash]).isEmpty) {
+d.execute(
+'INSERT INTO pages (h, data, packed) VALUES (?, ?, 0)',
+[hash, bytes],
+);
+insertedHashes.add(hash);
+}
+}
+
+final id = 'images-${DateTime.now().microsecondsSinceEpoch}';
+d.execute(
+'INSERT INTO titles (id, meta, chapters, pos) VALUES (?, ?, ?, 0)',
+[
+id,
+jsonEncode({
+'Название': title,
+if (tag != null && tag.isNotEmpty) 'Теги': tag,
+}),
+jsonEncode([
+{'name': title, 'pages': hashes},
+]),
+],
+);
+} catch (_) {
+tx(d, () {
+for (final hash in insertedHashes) {
+d.execute('DELETE FROM pages WHERE h = ?', [hash]);
+}
+});
+rethrow;
+}
 }
 Future<void> importPdfChapters(
 String title,
