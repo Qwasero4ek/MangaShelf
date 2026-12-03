@@ -628,7 +628,7 @@ pdfsByFolder[item.path] = files;
 }
 
 if (!mounted) return;
-await showDialog<void>(
+final shouldImport = await showDialog<bool>(
 context: context,
 builder: (dialogContext) => AlertDialog(
 title: Text('Найдено тайтлов: ${candidates.length}'),
@@ -655,13 +655,102 @@ subtitle: Text(
 ),
 actions: [
 TextButton(
-onPressed: () => Navigator.of(dialogContext).pop(),
+onPressed: () => Navigator.of(dialogContext).pop(false),
 child: const Text('Закрыть'),
+),
+FilledButton(
+onPressed: pdfsByFolder.values.any((files) => files.isNotEmpty)
+? () => Navigator.of(dialogContext).pop(true)
+: null,
+child: const Text('Импортировать PDF'),
 ),
 ],
 ),
 );
+
+if (!mounted || shouldImport != true) return;
+
+final failures = <String>[];
+var imported = 0;
+
+for (final item in candidates) {
+if (!mounted) return;
+final files = pdfsByFolder[item.path];
+if (files == null || files.isEmpty) continue;
+
+try {
+await importPdfChapters(item.title, item.tag, files);
+imported++;
+} catch (error) {
+failures.add('${item.title}: $error');
 }
+}
+
+if (!mounted) return;
+if (failures.isNotEmpty) {
+throw StateError(
+'Импортировано тайтлов: $imported. Ошибок: ${failures.length}.\n'
+'${failures.join('\n')}',
+);
+}
+
+ScaffoldMessenger.of(context).showSnackBar(
+SnackBar(content: Text('Импортировано PDF-тайтлов: $imported')),
+);
+}
+Future<void> importPdfChapters(
+String title,
+String? tag,
+List<File> files,
+) async {
+if (files.isEmpty) return;
+
+final dir = Directory(p.join(p.dirname(widget.path), 'pdf'));
+await dir.create(recursive: true);
+
+final id = 'pdf-${DateTime.now().microsecondsSinceEpoch}';
+final names = <String>[];
+final targets = <File>[];
+final chapterNames = <String, String>{};
+
+try {
+for (var i = 0; i < files.length; i++) {
+final source = files[i];
+final name = '$id-${i + 1}.pdf';
+final target = File(p.join(dir.path, name));
+
+targets.add(target);
+await source.copy(target.path);
+
+final document = await pdfx.PdfDocument.openFile(target.path);
+await document.close();
+
+names.add(name);
+chapterNames[name] = p.basenameWithoutExtension(source.path);
+}
+
+d.execute(
+'INSERT INTO titles (id, meta, chapters, pos) VALUES (?, ?, ?, ?)',
+[
+id,
+jsonEncode({
+'Название': title,
+if (tag != null && tag.isNotEmpty) 'Теги': tag,
+'pdfFile': names.first,
+'pdfFiles': names,
+'pdfChapterNames': chapterNames,
+}),
+'[]',
+0,
+],
+);
+} catch (_) {
+for (final target in targets) {
+if (await target.exists()) await target.delete();
+}
+rethrow;
+}
+}=
 Future<void> importPdf(PlatformFile file) async {
 if (p.extension(file.name).toLowerCase() != '.pdf') {
 throw const FormatException('Выберите файл PDF');
@@ -731,13 +820,21 @@ if (rows.isNotEmpty) {
 final meta = jsonDecode(rows.first['meta'] as String);
 final pdfFile = meta['pdfFile'];
 
-// Удаляем только копию с именем, которое создал importPdf.
-if (id.startsWith('pdf-') &&
-pdfFile == '$id.pdf' &&
-p.basename('$id.pdf') == '$id.pdf') {
-final copy = File(p.join(p.dirname(widget.path), 'pdf', '$id.pdf'));
-if (await copy.exists()) {
-await copy.delete();
+// Удаляем только копии PDF, принадлежащие этому тайтлу.
+final storedFiles = meta['pdfFiles'];
+final pdfNames = <String>{
+if (pdfFile is String) pdfFile,
+if (storedFiles is List) ...storedFiles.whereType<String>(),
+};
+
+final ownedName = RegExp(
+'^${RegExp.escape(id)}(?:-[0-9]+)?\\.pdf\$',
+);
+if (id.startsWith('pdf-')) {
+for (final name in pdfNames) {
+if (!ownedName.hasMatch(name) || p.basename(name) != name) continue;
+final copy = File(p.join(p.dirname(widget.path), 'pdf', name));
+if (await copy.exists()) await copy.delete();
 }
 }
 }
@@ -1425,6 +1522,14 @@ final colors = theme.colorScheme;
 Future<void> openReader({int? start}) async {
 if (pdfFile != null) {
 final storedFiles = meta['pdfFiles'];
+final chapterNames = meta['pdfChapterNames'];
+
+String chapterLabel(String file) {
+final label = chapterNames is Map ? chapterNames[file] : null;
+return label is String && label.isNotEmpty
+? label
+: p.basenameWithoutExtension(file);
+}
 final files = storedFiles is List
 ? storedFiles.whereType<String>().where((file) => file.isNotEmpty).toList()
 : <String>[];
@@ -1441,7 +1546,7 @@ children: [
 for (final file in files)
 SimpleDialogOption(
 onPressed: () => Navigator.of(dialogContext).pop(file),
-child: Text(p.basenameWithoutExtension(file)),
+child: Text(chapterLabel(file)),
 ),
 ],
 ),
