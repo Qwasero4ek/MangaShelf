@@ -607,7 +607,27 @@ tag: name,
 
 if (!mounted) return;
 candidates.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+final pdfsByFolder = <String, List<File>>{};
 
+for (final item in candidates) {
+final files = <File>[];
+
+await for (final entry in Directory(item.path).list(followLinks: false)) {
+if (!mounted) return;
+if (entry is File && p.extension(entry.path).toLowerCase() == '.pdf') {
+files.add(entry);
+}
+}
+
+files.sort(
+(a, b) => natural(p.basename(a.path)).compareTo(
+natural(p.basename(b.path)),
+),
+);
+pdfsByFolder[item.path] = files;
+}
+
+if (!mounted) return;
 await showDialog<void>(
 context: context,
 builder: (dialogContext) => AlertDialog(
@@ -621,9 +641,14 @@ child: candidates.isEmpty
 itemCount: candidates.length,
 itemBuilder: (_, index) {
 final item = candidates[index];
+final pdfCount = pdfsByFolder[item.path]?.length ?? 0;
+
 return ListTile(
 title: Text(item.title),
-subtitle: Text(item.tag ?? 'Без тега'),
+subtitle: Text(
+'${item.tag ?? 'Без тега'}'
+'${pdfCount > 0 ? ' · PDF-глав: $pdfCount' : ''}',
+),
 );
 },
 ),
