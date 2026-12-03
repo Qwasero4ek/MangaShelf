@@ -685,12 +685,24 @@ if (!mounted || shouldImport != true) return;
 
 final failures = <String>[];
 var imported = 0;
+final ready = candidates.where((item) {
+return (imagesByFolder[item.path]?.isNotEmpty ?? false) ||
+(pdfsByFolder[item.path]?.isNotEmpty ?? false);
+}).toList();
 
-for (final item in candidates) {
+setState(() {
+_folderImportTotal = ready.length;
+_folderImportDone = 0;
+_folderImportTitle = '';
+});
+
+try {
+for (final item in ready) {
 if (!mounted) return;
+setState(() => _folderImportTitle = 'Тайтл: ${item.title}');
+
 final images = imagesByFolder[item.path] ?? const <File>[];
 final pdfs = pdfsByFolder[item.path] ?? const <File>[];
-if (images.isEmpty && pdfs.isEmpty) continue;
 
 try {
 if (images.isNotEmpty) {
@@ -701,6 +713,18 @@ await importPdfChapters(item.title, item.tag, pdfs);
 imported++;
 } catch (error) {
 failures.add('${item.title}: $error');
+}
+
+if (!mounted) return;
+setState(() => _folderImportDone++);
+}
+} finally {
+if (mounted) {
+setState(() {
+_folderImportTotal = 0;
+_folderImportDone = 0;
+_folderImportTitle = '';
+});
 }
 }
 
@@ -716,6 +740,9 @@ ScaffoldMessenger.of(context).showSnackBar(
 SnackBar(content: Text('Импортировано тайтлов: $imported')),
 );
 }
+int _folderImportTotal = 0;
+int _folderImportDone = 0;
+String _folderImportTitle = '';
 Future<void> importImageFolder(
 String title,
 String? tag,
@@ -1418,14 +1445,40 @@ if (value != null) setState(() => selectedTag = value);
 },
 ),
 ),
-    if (busy) ...[
-    const LinearProgressIndicator(),
-    if (_archiveImportStatus != null)
-      Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      child: Text(_archiveImportStatus!),
-   ),
-   ],
+    if (_folderImportTotal > 0)
+Card(
+margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+child: ExpansionTile(
+key: const ValueKey('folder-import-progress'),
+initiallyExpanded: true,
+title: Text(
+'Импорт папок: $_folderImportDone из $_folderImportTotal',
+),
+children: [
+Padding(
+padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Text(_folderImportTitle),
+const SizedBox(height: 8),
+LinearProgressIndicator(
+value: _folderImportDone / _folderImportTotal,
+),
+],
+),
+),
+],
+),
+)
+else if (busy) ...[
+const LinearProgressIndicator(),
+if (_archiveImportStatus != null)
+Padding(
+padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+child: Text(_archiveImportStatus!),
+),
+],
    Expanded(child:GridView.builder(padding:const EdgeInsets.all(12),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:230,mainAxisExtent:252,crossAxisSpacing:10,mainAxisSpacing:10),itemCount:rows.length,itemBuilder:(ctx,i){
     final r=rows[i].r;final m=rows[i].m;final id=r['id'] as String;final ch=jsonDecode(r['chapters']) as List;
      final pdfFile = m['pdfFile'] as String?;
