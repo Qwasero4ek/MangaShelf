@@ -567,7 +567,10 @@ setState(() {
 _archiveImportStatus = 'Сканирование папки…';
 });
 
-const pageExtensions = {'.jpg', '.jpeg', '.png', '.webp', '.gif'};
+const pageExtensions = {
+'.jpg', '.jpeg', '.png', '.webp', '.gif',
+'.pdf', '.cbz', '.zip',
+};
 final candidates = <({String path, String title, String? tag})>[];
 
 Future<bool> hasDirectPages(Directory directory) async {
@@ -613,7 +616,7 @@ content: SizedBox(
 width: 420,
 height: 320,
 child: candidates.isEmpty
-? const Text('Не найдены папки с изображениями страниц.')
+? const Text('Не найдены папки с файлами поддерживаемых форматов.')
 : ListView.builder(
 itemCount: candidates.length,
 itemBuilder: (_, index) {
