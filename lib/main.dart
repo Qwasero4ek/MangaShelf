@@ -524,6 +524,7 @@ class _Shelf extends State<Shelf>{
 int _bannerMode = 2;
  late final Database d=openDb(widget.path);
  bool busy=false, split=false, update=false, tags=false;
+ String? _archiveImportStatus;
  String q='';
   String selectedGenre = '';
   String selectedTag = '';
@@ -547,7 +548,14 @@ return (meta['Жанры']?.toString() ?? '')
  Future<void> job(Future<void> Function() action)async{
   setState(()=>busy=true);
   try{await action();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}
-  finally{if(mounted)setState(()=>busy=false);}
+  finally {
+  if (mounted) {
+    setState(() {
+    busy = false;
+    _archiveImportStatus = null;
+    });
+   }
+  }
  }
 Future<void> importPdf(PlatformFile file) async {
 if (p.extension(file.name).toLowerCase() != '.pdf') {
@@ -882,7 +890,14 @@ if (chapter == null || file.path == null) continue;
 final titleKey = name.title.toLowerCase();
 (chapterNumbersByTitle[titleKey] ??= <num>{}).add(chapter);
 }
-for (final f in selectedFiles) {
+for (var fileIndex = 0; fileIndex < selectedFiles.length; fileIndex++) {
+if (!mounted) return;
+final f = selectedFiles[fileIndex];
+setState(() {
+_archiveImportStatus =
+'Анализ архива ${fileIndex + 1} из ${selectedFiles.length}: ${f.name}';
+});
+
 
 try {
 final extension = p.extension(f.name).toLowerCase();
@@ -968,6 +983,11 @@ db.dispose();
 }
 }
 
+if (!mounted) return;
+setState(() {
+_archiveImportStatus =
+'Импорт архива ${fileIndex + 1} из ${selectedFiles.length}: ${f.name}';
+});
 if (chapter == null) {
 await runZipImport(path, source, mode, nestedAsSeparateTitles);
 } else {
@@ -1121,7 +1141,14 @@ if (value != null) setState(() => selectedTag = value);
 },
 ),
 ),
-    if(busy)const LinearProgressIndicator(),
+    if (busy) ...[
+    const LinearProgressIndicator(),
+    if (_archiveImportStatus != null)
+      Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      child: Text(_archiveImportStatus!),
+   ),
+   ],
    Expanded(child:GridView.builder(padding:const EdgeInsets.all(12),gridDelegate:const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent:230,mainAxisExtent:252,crossAxisSpacing:10,mainAxisSpacing:10),itemCount:rows.length,itemBuilder:(ctx,i){
     final r=rows[i].r;final m=rows[i].m;final id=r['id'] as String;final ch=jsonDecode(r['chapters']) as List;
      final pdfFile = m['pdfFile'] as String?;
