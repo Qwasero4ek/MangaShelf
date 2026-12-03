@@ -524,7 +524,7 @@ final saved = db.select('SELECT 1 FROM titles WHERE id = ?', [id]);
 try {
 if (saved.isEmpty) {
 final copyName = RegExp(
-'^${RegExp.escape(id)}-[1-9][0-9]*\\.pdf\$',
+'^${RegExp.escape(id)}(?:-[1-9][0-9]*)?\\.pdf\$',
 );
 for (final copy in entries) {
 if (copy is File && copyName.hasMatch(p.basename(copy.path))) {
@@ -997,7 +997,16 @@ await dir.create(recursive: true);
 final id = 'pdf-${DateTime.now().microsecondsSinceEpoch}';
 final name = '$id.pdf';
 final target = File(p.join(dir.path, name));
+final pendingMarker = File(p.join(dir.path, '$id.pending'));
+await pendingMarker.writeAsString(id, flush: true);
 
+Future<void> clearPendingMarker() async {
+try {
+await pendingMarker.delete();
+} on FileSystemException {
+// Маркер обработается при следующем запуске.
+}
+}
 try {
 await File(source).copy(target.path);
 
@@ -1018,8 +1027,10 @@ jsonEncode({
 );
 } catch (_) {
 if (await target.exists()) await target.delete();
+await clearPendingMarker();
 rethrow;
 }
+await clearPendingMarker();
 }
   Future<void> deleteTitle(String id, String title) async {
 if (busy) return;
