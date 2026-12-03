@@ -563,7 +563,7 @@ super.writeByte(value);
 }
 
 @override
-void writeBytes(List bytes, [int? len]) {
+void writeBytes(List<int> bytes, [int? len]) {
 _check(len ?? bytes.length);
 super.writeBytes(bytes, len);
 }
