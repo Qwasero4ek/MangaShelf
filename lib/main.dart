@@ -731,6 +731,7 @@ if (!mounted) return;
 
 if (!mounted) return;
 setState(() {
+_stopFolderImportRequested = false;
 _folderImportTotal = ready.length;
 _folderImportDone = 0;
 _folderImportTitle = '';
@@ -744,6 +745,7 @@ _folderSizeIncomplete = sizeIncomplete;
 try {
 for (final item in ready) {
 if (!mounted) return;
+if (_stopFolderImportRequested) break;
 setState(() => _folderImportTitle = 'Тайтл: ${item.title}');
 
 final images = imagesByFolder[item.path] ?? const <File>[];
@@ -782,12 +784,19 @@ throw StateError(
 }
 
 ScaffoldMessenger.of(context).showSnackBar(
-SnackBar(content: Text('Импортировано тайтлов: $imported')),
+SnackBar(
+content: Text(
+_stopFolderImportRequested
+? 'Импорт остановлен. Импортировано тайтлов: $imported'
+: 'Импортировано тайтлов: $imported',
+),
+),
 );
 }
 int _folderImportTotal = 0;
 int _folderImportDone = 0;
 String _folderImportTitle = '';
+bool _stopFolderImportRequested = false;
 int _folderFilesTotal = 0;
 int _folderFilesDone = 0;
 int _folderBytesTotal = 0;
@@ -1521,6 +1530,16 @@ child: Column(
 crossAxisAlignment: CrossAxisAlignment.start,
 children: [
 Text(_folderImportTitle),
+TextButton(
+onPressed: _stopFolderImportRequested
+? null
+: () => setState(() => _stopFolderImportRequested = true),
+child: Text(
+_stopFolderImportRequested
+? 'Остановка после текущего тайтла…'
+: 'Остановить после текущего тайтла',
+),
+),
 Text('Файлов обработано: $_folderFilesDone из $_folderFilesTotal'),
 Text(
 'Объём обработанных файлов: '
