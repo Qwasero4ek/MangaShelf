@@ -1556,7 +1556,7 @@ child: Column(
 children: [
 Expanded(
 child: InkWell(
-onTap: busy
+onTap: busy && _folderImportTotal == 0
 ? null
 : () async {
 await Navigator.push(
