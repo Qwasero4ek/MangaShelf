@@ -1534,10 +1534,15 @@ child: const Padding(
 padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
 child: Text('Резервные копии ▾'),
 ),
-itemBuilder: (_) => const [
+itemBuilder: (_) => [
 PopupMenuItem(
 value: 'backup',
 child: Text('Создать резервную копию'),
+),
+if (Platform.isAndroid)
+const PopupMenuItem(
+value: 'backupZip',
+child: Text('Создать полную копию (ZIP)'),
 ),
 PopupMenuItem(
 value: 'merge',
@@ -1571,6 +1576,46 @@ throw StateError('Выберите другой файл');
 }
 await File(path).copy(target);
 }
+}
+} else if (action == 'backupZip') {
+final temp = await (await getTemporaryDirectory())
+.createTemp('tdv-backup-zip-');
+try {
+final snapshot = p.join(temp.path, 'MangaShelf.library');
+final zipPath = p.join(temp.path, 'MangaShelf-backup.zip');
+final pdfDirPath = p.join(p.dirname(path), 'pdf');
+
+d.execute('VACUUM INTO ?', [snapshot]);
+
+await Isolate.run(() async {
+final encoder = ZipFileEncoder();
+encoder.create(zipPath);
+try {
+await encoder.addFile(File(snapshot), 'MangaShelf.library');
+final pdfDir = Directory(pdfDirPath);
+if (await pdfDir.exists()) {
+await encoder.addDirectory(
+pdfDir,
+includeDirName: true,
+followLinks: false,
+level: ZipFileEncoder.STORE,
+);
+}
+} finally {
+await encoder.close();
+}
+});
+
+await const MethodChannel('tdv/backup').invokeMethod<bool>(
+'saveBackup',
+{
+'sourcePath': zipPath,
+'fileName': 'MangaShelf-backup.zip',
+'mimeType': 'application/zip',
+},
+);
+} finally {
+await temp.delete(recursive: true);
 }
 } else if (action == 'merge') {
 final f = await FilePicker.platform.pickFiles();
