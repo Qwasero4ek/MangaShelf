@@ -1983,7 +1983,16 @@ if (target != null) {
 if (p.equals(p.absolute(target), p.absolute(path))) {
 throw StateError('Выберите другой файл');
 }
-await File(path).copy(target);
+final temp = await (await getTemporaryDirectory())
+.createTemp('tdv-backup-');
+try {
+final snapshot = p.join(temp.path, 'backup.library');
+d.execute('VACUUM INTO ?', [snapshot]);
+await Isolate.run(() => _materializeBackupPages(snapshot));
+await File(snapshot).copy(target);
+} finally {
+await temp.delete(recursive: true);
+}
 }
 }
 } else if (action == 'backupZip') {
