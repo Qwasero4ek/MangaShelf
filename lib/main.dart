@@ -1821,6 +1821,12 @@ initiallyExpanded: true,
 title: Text(
 'Импорт папок: $_folderImportDone из $_folderImportTotal',
 ),
+subtitle: Padding(
+padding: const EdgeInsets.only(top: 6, bottom: 4),
+child: LinearProgressIndicator(
+value: _folderImportDone / _folderImportTotal,
+),
+),
 children: [
 Padding(
 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -1844,10 +1850,6 @@ Text(
 '${(_folderBytesDone / (1024 * 1024)).toStringAsFixed(1)} из '
 '${(_folderBytesTotal / (1024 * 1024)).toStringAsFixed(1)} МиБ'
 '${_folderSizeIncomplete ? ' (общий объём неполный)' : ''}',
-),
-const SizedBox(height: 8),
-LinearProgressIndicator(
-value: _folderImportDone / _folderImportTotal,
 ),
 ],
 ),
