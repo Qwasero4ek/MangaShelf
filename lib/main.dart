@@ -425,52 +425,96 @@ return extension == '.cbz' || extension == '.zip';
     for(final title in map.keys){
       final chapters=map[title]!;
       final names=chapters.keys.toList()..sort((a,b)=>natural(a).compareTo(natural(b)));
+final groups = <List<String>>[];
+final archives = <File>[];
+final pageRows = <({String hash, String archivePath, String entryName})>[];
+var committed = false;
 
-        final importedChapters = [
-          for (var i = 0; i < names.length; i++)
-            {'name': names[i], 'pages': groups[i]},
-        ];
+try {
+for (final name in names) {
+final files = chapters[name]!
+..sort((a, b) => natural(a.name).compareTo(natural(b.name)));
+final hashes = <String>[];
+final entryNames = <String>[];
 
-       if (targetTitleId == null) {
-       final id = key(groups);
-            d.execute(
-         'INSERT OR IGNORE INTO titles (id, meta, chapters, pos) VALUES (?, ?, ?, 0)',
-         [id, jsonEncode({'Название': title}), jsonEncode(importedChapters)],
-         );
-       if (map.length == 1) importedTitleId = id;
+Stream<({Uint8List bytes, String extension})> chapterPages() async* {
+for (final entry in files) {
+if (entry.size > 64 * 1024 * 1024) {
+throw FormatException('Страница больше 64 МиБ: ${entry.name}');
+}
+final raw = entry.content as List<int>;
+if (raw.length != entry.size) {
+throw const FormatException('Неверный размер страницы');
+}
+final bytes = raw is Uint8List ? raw : Uint8List.fromList(raw);
+final extension = p.extension(entry.name).toLowerCase();
+hashes.add(sha256.convert(bytes).toString());
+final number = hashes.length.toString().padLeft(8, '0');
+entryNames.add('$number$extension');
+yield (bytes: bytes, extension: extension);
+}
+}
 
-        } else {
-          final rows = d.select(
-            'SELECT meta, chapters FROM titles WHERE id = ?',
-            [targetTitleId],
-          );
-          if (rows.isEmpty) {
-            throw StateError('Тайтл не найден');
-          }
-          final meta = jsonDecode(rows.first['meta'] as String) as Map;
-          if (meta['pdfFile'] != null) {
-             throw StateError('К PDF-тайтлу нельзя добавить главы из архива');
-          }
-          final existing = jsonDecode(rows.first['chapters'] as String) as List;
-      final seen = <String>{
-        for (final chapter in existing) jsonEncode(chapter['pages']),
-      };
-      final newChapters = importedChapters
-           .where((chapter) => seen.add(jsonEncode(chapter['pages'])))
-           .toList();
+final archive = await _writeLocalChapterCbz(chapterPages());
+archives.add(archive);
+groups.add(hashes);
+for (var i = 0; i < hashes.length; i++) {
+pageRows.add((
+hash: hashes[i],
+archivePath: archive.path,
+entryName: entryNames[i],
+));
+}
+}
 
-      if (newChapters.isEmpty) {
-        throw const FormatException(
-          'Эти главы уже есть в тайтле',
-        );
-      }
+tx(d, () {
+for (final row in pageRows) {
+d.execute(
+'INSERT INTO cbz_pages (h, archive_path, entry_name) VALUES (?, ?, ?)',
+[row.hash, row.archivePath, row.entryName],
+);
+}
 
-      d.execute(
-        'UPDATE titles SET chapters = ? WHERE id = ?',
-        [jsonEncode([...existing, ...newChapters]), targetTitleId],
-       );
-        }
-      });
+final importedChapters = [
+for (var i = 0; i < names.length; i++)
+{'name': names[i], 'pages': groups[i]},
+];
+
+if (targetTitleId == null) {
+final id = key(groups);
+d.execute(
+'INSERT OR IGNORE INTO titles (id, meta, chapters, pos) VALUES (?, ?, ?, 0)',
+[id, jsonEncode({'Название': title}), jsonEncode(importedChapters)],
+);
+if (map.length == 1) importedTitleId = id;
+} else {
+final rows = d.select(
+'SELECT meta, chapters FROM titles WHERE id = ?',
+[targetTitleId],
+);
+if (rows.isEmpty) {
+throw StateError('Тайтл не найден');
+}
+final meta = jsonDecode(rows.first['meta'] as String) as Map;
+if (meta['pdfFile'] != null) {
+throw StateError('К PDF-тайтлу нельзя добавить главы из архива');
+}
+final existing = jsonDecode(rows.first['chapters'] as String) as List;
+final seen = <String>{
+for (final chapter in existing) jsonEncode(chapter['pages']),
+};
+final newChapters = importedChapters
+.where((chapter) => seen.add(jsonEncode(chapter['pages'])))
+.toList();
+if (newChapters.isEmpty) {
+throw const FormatException('Эти главы уже есть в тайтле');
+}
+d.execute(
+'UPDATE titles SET chapters = ? WHERE id = ?',
+[jsonEncode([...existing, ...newChapters]), targetTitleId],
+);
+}
+});
       committed = true;
       } finally {
         if (!committed) {
