@@ -54,6 +54,13 @@ Future<Uint8List> _compactFolderPage(Uint8List original) async {
     return original;
   }
 }
+Future<Directory> _ensureLocalCbzDirectory() async {
+final appDirectory = await getApplicationSupportDirectory();
+final cbzDirectory = Directory(p.join(appDirectory.path, 'cbz'));
+await cbzDirectory.create(recursive: true);
+return cbzDirectory;
+}
+
 Database openDb(String path) {
 final d = sqlite3.open(path);
 
