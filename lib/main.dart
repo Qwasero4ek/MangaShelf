@@ -92,7 +92,16 @@ await encoder.close();
 if (pageNumber == 0) {
 throw const FormatException('В главе нет страниц');
 }
-
+final input = InputFileStream(draft.path);
+try {
+final archive = ZipDecoder().decodeBuffer(input);
+if (archive.files.length != pageNumber ||
+archive.files.any((entry) => !entry.isFile || entry.size <= 0)) {
+throw const FormatException('Не удалось проверить архив главы');
+}
+} finally {
+await input.close();
+}
 return await draft.rename(p.join(directory.path, 'chapter.cbz'));
 } catch (_) {
 await directory.delete(recursive: true);
