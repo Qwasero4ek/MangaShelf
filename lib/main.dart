@@ -108,6 +108,27 @@ await directory.delete(recursive: true);
 rethrow;
 }
 }
+Future<Uint8List> _readLocalCbzPage(
+String archivePath,
+String entryName,
+) async {
+final input = InputFileStream(archivePath);
+try {
+final archive = ZipDecoder().decodeBuffer(input);
+for (final entry in archive.files) {
+if (entry.isFile && entry.name == entryName) {
+final content = entry.content;
+if (content is! List<int> || content.isEmpty) {
+throw FormatException('Пустая или нечитаемая страница: $entryName');
+}
+return content is Uint8List ? content : Uint8List.fromList(content);
+}
+}
+throw FormatException('Страница не найдена в CBZ: $entryName');
+} finally {
+await input.close();
+}
+}
 Database openDb(String path) {
 final d = sqlite3.open(path);
 
