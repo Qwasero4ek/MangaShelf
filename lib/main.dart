@@ -333,7 +333,11 @@ String? targetTitleId,
 String? importTitle,
 String? importChapter,
 ]) async {
-return Isolate.run(() => importZip(
+
+final token = RootIsolateToken.instance!;
+return Isolate.run(() {
+BackgroundIsolateBinaryMessenger.ensureInitialized(token);
+return importZip(
 dbPath,
 source,
 targetTitleId == null && importTitle == null ? mode : false,
@@ -343,10 +347,10 @@ targetTitleId == null && importTitle == null
 targetTitleId,
 importTitle,
 importChapter,
-));
+);
+});
 }
-
-String? importZip(
+Future<String?> importZip(
   String db,
   String file,
   bool split, [
@@ -354,7 +358,7 @@ String? importZip(
   String? targetTitleId,
   String? importTitle,
   String? importChapter,
-  ]) {
+]) async {
     final nestedTempDirs = <Directory>[];
     final nestedStreams = <InputFileStream>[];
   final stream=InputFileStream(file);
@@ -421,26 +425,7 @@ return extension == '.cbz' || extension == '.zip';
     for(final title in map.keys){
       final chapters=map[title]!;
       final names=chapters.keys.toList()..sort((a,b)=>natural(a).compareTo(natural(b)));
-      tx(d,(){
-        final groups=<List<String>>[];
-        for(final name in names){
-          final files=chapters[name]!..sort((a,b)=>natural(a.name).compareTo(natural(b.name)));
-          final hashes=<String>[];
-          for(final e in files){
-            if(e.size>64*1024*1024)throw FormatException('Страница больше 64 МиБ: ${e.name}');
-            final raw=e.content as List<int>;
-            if(raw.length!=e.size)throw FormatException('Неверный размер страницы');
-            final hash=sha256.convert(raw).toString();
-            hashes.add(hash);
-            if(d.select('SELECT 1 FROM pages WHERE h=?',[hash]).isEmpty){
-              final packed=ZLibCodec(level:9).encode(raw);
-              final use=packed.length<raw.length;
-                          d.execute('INSERT INTO pages (h,data,packed) VALUES (?,?,?)',[hash,use?packed:raw,use?1:0]);
-            }
-            e.clear();
-          }
-          groups.add(hashes);
-        }
+
         final importedChapters = [
           for (var i = 0; i < names.length; i++)
             {'name': names[i], 'pages': groups[i]},
@@ -486,6 +471,18 @@ return extension == '.cbz' || extension == '.zip';
        );
         }
       });
+      committed = true;
+      } finally {
+        if (!committed) {
+          for (final archive in archives) {
+            try {
+              await archive.parent.delete(recursive: true);
+            } on FileSystemException {
+              // Не подменяем исходную ошибку импорта ошибкой очистки.
+            }
+          }
+        }
+      }
     }
     return targetTitleId ?? importedTitleId;
     } finally {
@@ -542,6 +539,7 @@ d.execute(
 for (final row in d.select(
 'SELECT id, meta, chapters, pos FROM incoming.titles ORDER BY id',
 )) {
+ 
 final id = row['id'] as String;
 final meta = jsonDecode(row['meta'] as String) as Map;
 final incomingChapters = chaptersOf(row['chapters']);
