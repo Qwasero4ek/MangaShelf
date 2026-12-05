@@ -26,6 +26,20 @@ Future<Uint8List> _compactFolderPage(Uint8List original) async {
   }
 
   try {
+    const maxPixels = 12 * 1000 * 1000;
+    final buffer = await ui.ImmutableBuffer.fromUint8List(original);
+    try {
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      try {
+        if (descriptor.width * descriptor.height > maxPixels) {
+          return original;
+        }
+      } finally {
+        descriptor.dispose();
+      }
+   } finally {
+      buffer.dispose();
+    }
     final webp = await FlutterImageCompress.compressWithList(
       original,
       minWidth: 4096,
