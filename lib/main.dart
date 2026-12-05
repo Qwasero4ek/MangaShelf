@@ -13,7 +13,33 @@ import 'package:sqlite3/sqlite3.dart' hide Row;
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:pdfx/pdfx.dart' as pdfx;
 import 'dart:ui' as ui;
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 
+Future<Uint8List> _compactFolderPage(Uint8List original) async {
+  const maxInputBytes = 8 * 1024 * 1024;
+  if (original.length < 3 ||
+      original.length > maxInputBytes ||
+      original[0] != 0xff ||
+      original[1] != 0xd8 ||
+      original[2] != 0xff) {
+    return original;
+  }
+
+  try {
+    final webp = await FlutterImageCompress.compressWithList(
+      original,
+      minWidth: 4096,
+      minHeight: 4096,
+      quality: 85,
+      format: CompressFormat.webp,
+    );
+    return webp.isNotEmpty && webp.length < original.length
+        ? webp
+        : original;
+  } on Exception {
+    return original;
+  }
+}
 Database openDb(String path) {
 final d = sqlite3.open(path);
 
