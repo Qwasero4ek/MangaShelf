@@ -992,15 +992,37 @@ final importDb = sqlite3.open(widget.path);
 try {
 importDb.execute('BEGIN');
 for (final file in files) {
- _checkFolderImportCancelled();
-if (await file.length() > 64 * 1024 * 1024) {
-throw FormatException(
-'Страница больше 64 МиБ: ${p.basename(file.path)}',
-);
+_checkFolderImportCancelled();
+const maxPageBytes = 64 * 1024 * 1024;
+final pageName = p.basename(file.path);
+final input = await file.open();
+late final Uint8List bytes;
+try {
+final size = await input.length();
+if (size > maxPageBytes) {
+throw FormatException('Страница больше 64 МиБ: $pageName');
 }
 
-final bytes = await file.readAsBytes();
- _checkFolderImportCancelled();
+bytes = Uint8List(size);
+var offset = 0;
+while (offset < size) {
+_checkFolderImportCancelled();
+final remaining = size - offset;
+final end = offset + (remaining > 65536 ? 65536 : remaining);
+final count = await input.readInto(bytes, offset, end);
+if (count == 0) {
+throw FormatException('Файл изменился при чтении: $pageName');
+}
+offset += count;
+}
+
+if (await input.readByte() != -1) {
+throw FormatException('Файл изменился при чтении: $pageName');
+}
+_checkFolderImportCancelled();
+} finally {
+await input.close();
+}
 final hash = sha256.convert(bytes).toString();
 hashes.add(hash);
 
