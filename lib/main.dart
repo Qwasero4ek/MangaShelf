@@ -855,7 +855,7 @@ _archiveImportStatus =
 });
 }
 if (!mounted) return;
-final shouldImport = await showDialog<bool>(
+    final shouldImport = await showDialog<String>(
 context: context,
 builder: (dialogContext) => AlertDialog(
 title: Text('Найдено тайтлов: ${candidates.length}'),
@@ -884,23 +884,28 @@ subtitle: Text(
 },
 ),
 ),
-actions: [
-TextButton(
-onPressed: () => Navigator.of(dialogContext).pop(false),
-child: const Text('Закрыть'),
-),
-FilledButton(
-onPressed: pdfsByFolder.values.any((files) => files.isNotEmpty) ||
-imagesByFolder.values.any((files) => files.isNotEmpty)
-? () => Navigator.of(dialogContext).pop(true)
-: null,
-child: const Text('Импортировать'),
-),
-],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Закрыть'),
+          ),
+          if (imagesByFolder.values.any((files) => files.isNotEmpty))
+            OutlinedButton(
+              onPressed: () => Navigator.of(dialogContext).pop('compact'),
+              child: const Text('Компактный'),
+            ),
+          FilledButton(
+            onPressed: pdfsByFolder.values.any((files) => files.isNotEmpty) ||
+                    imagesByFolder.values.any((files) => files.isNotEmpty)
+                ? () => Navigator.of(dialogContext).pop('original')
+                : null,
+            child: const Text('Импортировать'),
+          ),
+        ],
 ),
 );
 
-if (!mounted || shouldImport != true) return;
+    if (!mounted || shouldImport == null) return;
 
 final failures = <String>[];
 var imported = 0;
@@ -957,7 +962,12 @@ final pdfs = pdfsByFolder[item.path] ?? const <File>[];
 
 try {
 if (images.isNotEmpty) {
-await importImageFolder(item.title, item.tag, images);
+            await importImageFolder(
+              item.title,
+              item.tag,
+              images,
+              compact: shouldImport == 'compact',
+            );
 } else {
 await importPdfChapters(item.title, item.tag, pdfs);
 }
@@ -1025,8 +1035,9 @@ _folderBytesDone += bytes;
 Future<void> importImageFolder(
 String title,
 String? tag,
-List<File> files,
-) async {
+    List<File> files, {
+    bool compact = false,
+  }) async {
 final hashes = <String>[];
 final importDb = sqlite3.open(widget.path);
 try {
@@ -1063,16 +1074,18 @@ _checkFolderImportCancelled();
 } finally {
 await input.close();
 }
-final hash = sha256.convert(bytes).toString();
-hashes.add(hash);
+        final storedBytes = compact ? await _compactFolderPage(bytes) : bytes;
+        _checkFolderImportCancelled();
+        final hash = sha256.convert(storedBytes).toString();
+        hashes.add(hash);
 
-if (importDb.select('SELECT 1 FROM pages WHERE h = ?', [hash]).isEmpty) {
-importDb.execute(
-'INSERT INTO pages (h, data, packed) VALUES (?, ?, 0)',
-[hash, bytes],
-);
-}
-_recordFolderFile(bytes.length);
+    if (importDb.select('SELECT 1 FROM pages WHERE h = ?', [hash]).isEmpty) {
+          importDb.execute(
+            'INSERT INTO pages (h, data, packed) VALUES (?, ?, 0)',
+            [hash, storedBytes],
+           );
+        }
+        _recordFolderFile(bytes.length);
 }
 
 _checkFolderImportCancelled();
