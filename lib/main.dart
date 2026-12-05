@@ -805,6 +805,40 @@ Uint8List pixels(Database d,String hash){
  final b=row['data'] as Uint8List;
  return row['packed']==0?b:Uint8List.fromList(zlib.decode(b));
 }
+Future<Uint8List> _loadPageBytes(Database d, String hash) async {
+final rows = d.select(
+'SELECT data, packed FROM pages WHERE h = ?',
+[hash],
+);
+if (rows.isNotEmpty) {
+final row = rows.first;
+final bytes = row['data'] as Uint8List;
+return row['packed'] == 0
+? bytes
+: Uint8List.fromList(zlib.decode(bytes));
+}
+
+final locations = d.select(
+'SELECT archive_path, entry_name FROM cbz_pages '
+'WHERE h = ? ORDER BY archive_path, entry_name',
+[hash],
+);
+for (final location in locations) {
+try {
+final bytes = await _readLocalCbzPage(
+location['archive_path'] as String,
+location['entry_name'] as String,
+);
+if (sha256.convert(bytes).toString() == hash) return bytes;
+} on FileSystemException {
+// Архив недоступен — пробуем следующую копию.
+} on FormatException {
+// Запись не читается — пробуем следующую копию.
+}
+}
+
+throw const FormatException('Страница не найдена или повреждена');
+}
 class Shelf extends StatefulWidget {final String path; const Shelf(this.path,{super.key}); @override State<Shelf> createState()=>_Shelf();}
 class _Shelf extends State<Shelf>{ 
 // 0 — скрыт, 1 — свёрнут, 2 — развёрнут.
