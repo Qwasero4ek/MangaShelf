@@ -2675,7 +2675,7 @@ late int pos = hashes.isEmpty
 
 final listController = ItemScrollController();
 final positions = ItemPositionsListener.create();
-final images = <int, MemoryImage>{};
+final images = <int, Future<MemoryImage>>{};
 late final verticalPos = ValueNotifier<int>(pos);
   
 int mode = 0;
@@ -2705,30 +2705,35 @@ positions.itemPositions.removeListener(onScroll);
   super.dispose();
 }
 
-MemoryImage imageFor(int n) {
+Future<MemoryImage> imageFor(int n) {
 final image = images.remove(n) ??
-MemoryImage(pixels(widget.d, hashes[n]));
+_loadPageBytes(widget.d, hashes[n]).then((bytes) => MemoryImage(bytes));
 images[n] = image;
 if (images.length > 8) images.remove(images.keys.first);
 return image;
 }
 
 void warmNeighbors() {
-WidgetsBinding.instance.addPostFrameCallback((_) {
+WidgetsBinding.instance.addPostFrameCallback((_) async {
 if (!mounted || mode == 2 || hashes.isEmpty) return;
 final neighbors = mode == 1
 ? [pos - 2, pos - 1, pos + 2, pos + 3]
 : [pos - 1, pos + 1];
+
 for (final n in neighbors) {
+if (!mounted || mode == 2) return;
 if (n < 0 || n >= hashes.length) continue;
 try {
-precacheImage(imageFor(n), context, onError: (_, __) {});
+final image = await imageFor(n);
+if (!mounted || mode == 2) return;
+await precacheImage(image, context, onError: (_, __) {});
 } catch (_) {
 // Ошибка чтения отобразится при открытии страницы.
 }
 }
 });
 }
+
 
 void save(int n) {
 if (!mounted || n == pos) return;
@@ -2778,8 +2783,10 @@ return;
 if (target == startPos) return;
 
 try {
+final image = await imageFor(target);
+if (!mounted || request != _moveRequest) return;
 await precacheImage(
-imageFor(target),
+image,
 context,
 onError: (error, stackTrace) {
 // Если картинка не загрузится, page() покажет ошибку.
@@ -2802,7 +2809,8 @@ save(target);
 final _ratioLoads = <int, Future<double>>{};
 
 Future<double> _loadPageRatio(int n) async {
-final buffer = await ui.ImmutableBuffer.fromUint8List(imageFor(n).bytes);
+final image = await imageFor(n);
+final buffer = await ui.ImmutableBuffer.fromUint8List(image.bytes);
 try {
 final descriptor = await ui.ImageDescriptor.encoded(buffer);
 try {
@@ -2841,13 +2849,16 @@ child: snapshot.hasError
 },
 );
 }
-  Widget page(int n, {required bool fullWidth}) {
+Widget page(int n, {required bool fullWidth}) {
 const error = Center(child: Text('Страница не открылась'));
-final MemoryImage provider;
-try {
-provider = imageFor(n);
-} catch (_) {
-return error;
+return FutureBuilder<MemoryImage>(
+key: ValueKey(n),
+future: imageFor(n),
+builder: (_, snapshot) {
+if (snapshot.hasError) return error;
+final provider = snapshot.data;
+if (provider == null) {
+return const Center(child: CircularProgressIndicator());
 }
 
 final img = Image(
@@ -2869,7 +2880,10 @@ colorFilter: const ColorFilter.matrix([
 ]),
 child: img,
 );
+},
+);
 }
+
 
 Widget sheet() {
 if (mode == 0) {
