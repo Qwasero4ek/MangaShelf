@@ -839,6 +839,36 @@ if (sha256.convert(bytes).toString() == hash) return bytes;
 
 throw const FormatException('Страница не найдена или повреждена');
 }
+Future<void> _materializeBackupPages(String snapshot) async {
+final backupDb = openDb(snapshot);
+try {
+final missing = backupDb.select(
+'SELECT DISTINCT c.h FROM cbz_pages AS c '
+'WHERE NOT EXISTS (SELECT 1 FROM pages AS p WHERE p.h = c.h) '
+'ORDER BY c.h',
+);
+
+backupDb.execute('BEGIN');
+try {
+for (final row in missing) {
+final hash = row['h'] as String;
+final bytes = await _loadPageBytes(backupDb, hash);
+backupDb.execute(
+'INSERT INTO pages (h, data, packed) VALUES (?, ?, 0)',
+[hash, bytes],
+);
+}
+
+backupDb.execute('DELETE FROM cbz_pages');
+backupDb.execute('COMMIT');
+} catch (_) {
+backupDb.execute('ROLLBACK');
+rethrow;
+}
+} finally {
+backupDb.dispose();
+}
+}
 class _PageCover extends StatefulWidget {
 const _PageCover({
 required this.db,
@@ -1937,7 +1967,7 @@ final temp = await (await getTemporaryDirectory())
 try {
 final snapshot = p.join(temp.path, 'backup.library');
 d.execute('VACUUM INTO ?', [snapshot]);
-
+await Isolate.run(() => _materializeBackupPages(snapshot));
 await const MethodChannel('tdv/backup').invokeMethod<bool>(
 'saveBackup',
 {'sourcePath': snapshot},
@@ -1967,35 +1997,7 @@ final pdfDirPath = p.join(p.dirname(path), 'pdf');
 d.execute('VACUUM INTO ?', [snapshot]);
 
 await Isolate.run(() async {
-final backupDb = openDb(snapshot);
-try {
-final missing = backupDb.select(
-'SELECT DISTINCT c.h FROM cbz_pages AS c '
-'WHERE NOT EXISTS (SELECT 1 FROM pages AS p WHERE p.h = c.h) '
-'ORDER BY c.h',
-);
-
-backupDb.execute('BEGIN');
-try {
-for (final row in missing) {
-final hash = row['h'] as String;
-final bytes = await _loadPageBytes(backupDb, hash);
-backupDb.execute(
-'INSERT INTO pages (h, data, packed) VALUES (?, ?, 0)',
-[hash, bytes],
-);
-}
-
-// В копии все эти страницы уже в SQLite: старые пути не нужны.
-backupDb.execute('DELETE FROM cbz_pages');
-backupDb.execute('COMMIT');
-} catch (_) {
-backupDb.execute('ROLLBACK');
-rethrow;
-}
-} finally {
-backupDb.dispose();
-}
+await _materializeBackupPages(snapshot);
 final encoder = ZipFileEncoder();
 encoder.create(zipPath);
 try {
