@@ -70,6 +70,14 @@ chapters TEXT NOT NULL,
 pos INTEGER NOT NULL DEFAULT 0,
 started INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS cbz_pages(
+h TEXT NOT NULL,
+archive_path TEXT NOT NULL,
+entry_name TEXT NOT NULL,
+PRIMARY KEY (archive_path, entry_name)
+);
+CREATE INDEX IF NOT EXISTS cbz_pages_by_hash
+ON cbz_pages(h);
 ''');
 
 d.execute('''
