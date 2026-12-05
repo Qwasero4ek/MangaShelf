@@ -61,6 +61,44 @@ await cbzDirectory.create(recursive: true);
 return cbzDirectory;
 }
 
+Future<File> _writeLocalChapterCbz(
+Stream<({Uint8List bytes, String extension})> pages,
+) async {
+final root = await _ensureLocalCbzDirectory();
+final directory = await root.createTemp('chapter-');
+final draft = File(p.join(directory.path, 'chapter.partial'));
+final encoder = ZipFileEncoder();
+final validExtension = RegExp(r'^\.[a-z0-9]{1,8}$');
+var pageNumber = 0;
+
+try {
+encoder.create(draft.path);
+try {
+await for (final page in pages) {
+final extension = page.extension.toLowerCase();
+if (!validExtension.hasMatch(extension) || page.bytes.isEmpty) {
+throw const FormatException('Некорректная страница главы');
+}
+
+final name = '${(++pageNumber).toString().padLeft(8, '0')}$extension';
+encoder.addArchiveFile(
+ArchiveFile(name, page.bytes.length, page.bytes)..compress = false,
+);
+}
+} finally {
+await encoder.close();
+}
+
+if (pageNumber == 0) {
+throw const FormatException('В главе нет страниц');
+}
+
+return await draft.rename(p.join(directory.path, 'chapter.cbz'));
+} catch (_) {
+await directory.delete(recursive: true);
+rethrow;
+}
+}
 Database openDb(String path) {
 final d = sqlite3.open(path);
 
