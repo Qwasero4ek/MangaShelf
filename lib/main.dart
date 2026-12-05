@@ -839,6 +839,71 @@ if (sha256.convert(bytes).toString() == hash) return bytes;
 
 throw const FormatException('Страница не найдена или повреждена');
 }
+class _PageCover extends StatefulWidget {
+const _PageCover({
+required this.db,
+required this.hash,
+required this.cacheWidth,
+});
+
+final Database db;
+final String hash;
+final int cacheWidth;
+
+@override
+State<_PageCover> createState() => _PageCoverState();
+}
+
+class _PageCoverState extends State<_PageCover> {
+late Future<Uint8List> _bytes;
+
+@override
+void initState() {
+super.initState();
+_bytes = _loadPageBytes(widget.db, widget.hash);
+}
+
+@override
+void didUpdateWidget(covariant _PageCover oldWidget) {
+super.didUpdateWidget(oldWidget);
+if (oldWidget.db != widget.db || oldWidget.hash != widget.hash) {
+_bytes = _loadPageBytes(widget.db, widget.hash);
+}
+}
+
+@override
+Widget build(BuildContext context) {
+const fallback = Center(child: Icon(Icons.broken_image_outlined));
+return FutureBuilder<Uint8List>(
+future: _bytes,
+builder: (_, snapshot) {
+if (snapshot.connectionState != ConnectionState.done) {
+return const Center(child: Icon(Icons.menu_book));
+}
+final bytes = snapshot.data;
+if (bytes == null) return fallback;
+return Image.memory(
+bytes,
+fit: BoxFit.cover,
+cacheWidth: widget.cacheWidth,
+errorBuilder: (_, __, ___) => fallback,
+);
+},
+);
+}
+}
+
+Widget _titleCover(Database db, List chapters, {required int cacheWidth}) {
+for (final chapter in chapters) {
+if (chapter is! Map) continue;
+final pages = chapter['pages'];
+if (pages is! List || pages.isEmpty) continue;
+final hash = pages.first;
+if (hash is! String || hash.isEmpty) continue;
+return _PageCover(db: db, hash: hash, cacheWidth: cacheWidth);
+}
+return const Center(child: Icon(Icons.menu_book, size: 36));
+}
 class Shelf extends StatefulWidget {final String path; const Shelf(this.path,{super.key}); @override State<Shelf> createState()=>_Shelf();}
 class _Shelf extends State<Shelf>{ 
 // 0 — скрыт, 1 — свёрнут, 2 — развёрнут.
@@ -2063,12 +2128,7 @@ if (mounted) setState(() {});
 child: SizedBox.expand(
 child: pdfFile != null
 ? const Center(child: Icon(Icons.picture_as_pdf, size: 56))
-: Image.memory(
-pixels(d, ch.first['pages'][0]),
-cacheWidth: 320,
-fit: BoxFit.cover,
-errorBuilder: (_, __, ___) => const Icon(Icons.broken_image),
-),
+: _titleCover(d, ch, cacheWidth: 320),
 ),
 ),
 ),
@@ -2150,28 +2210,7 @@ Widget _cover(List chapters, {bool pdf = false}) {
 if (pdf) {
 return const Center(child: Icon(Icons.picture_as_pdf, size: 36));
 }
-
-for (final chapter in chapters) {
-if (chapter is! Map) continue;
-final pages = chapter['pages'];
-if (pages is! List || pages.isEmpty || pages.first is! String) {
-continue;
-}
-
-try {
-return Image.memory(
-pixels(d, pages.first as String),
-fit: BoxFit.cover,
-cacheWidth: 720,
-errorBuilder: (_, __, ___) =>
-const Center(child: Icon(Icons.broken_image_outlined)),
-);
-} catch (_) {
-continue;
-}
-}
-
-return const Center(child: Icon(Icons.menu_book, size: 36));
+return _titleCover(d, chapters, cacheWidth: 720);
 }
 
 @override
